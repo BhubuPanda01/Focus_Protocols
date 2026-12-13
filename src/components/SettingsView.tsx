@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Power, Save, Upload } from 'lucide-react';
+import { Download, Power, RotateCcw, Save, Upload } from 'lucide-react';
 import { AppSettings, ThemeMode, TimeBudgetCategory } from '../shared/types';
 import { formatHoursMinutesFromMinutes } from '../utils/format';
 
@@ -19,6 +19,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSaved, o
   const [notificationsEnabled, setNotificationsEnabled] = useState(settings.notificationsEnabled);
   const [soundEnabled, setSoundEnabled] = useState(settings.soundEnabled);
   const [theme, setTheme] = useState<ThemeMode>(settings.theme);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const totalNonStudyMinutes = useMemo(
@@ -271,13 +272,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSaved, o
           </button>
         </div>
 
-        <button
-          onClick={() => window.missionAPI.quitApp()}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#F87171]/15 hover:bg-[#F87171]/25 border border-[#F87171]/35 text-xs font-semibold text-[#F87171] transition-colors"
-        >
-          <Power className="w-3.5 h-3.5" />
-          Quit Application
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          {!confirmReset ? (
+            <button
+              onClick={() => setConfirmReset(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FBBF24]/10 hover:bg-[#FBBF24]/20 border border-[#FBBF24]/35 text-xs font-semibold text-[#FBBF24] transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset Everything
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={async () => {
+                  await window.missionAPI.resetAllData();
+                  setConfirmReset(false);
+                  await onRefresh();
+                }}
+                className="px-3.5 py-2 rounded-xl bg-[#F87171] text-[#0B0D12] text-xs font-semibold"
+              >
+                Confirm Reset All Data
+              </button>
+              <button
+                onClick={() => setConfirmReset(false)}
+                className="px-3 py-2 rounded-xl text-xs text-[#8A94A6] hover:text-white"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          <button
+            onClick={() => window.missionAPI.quitApp()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#F87171]/15 hover:bg-[#F87171]/25 border border-[#F87171]/35 text-xs font-semibold text-[#F87171] transition-colors"
+          >
+            <Power className="w-3.5 h-3.5" />
+            Quit Application
+          </button>
+        </div>
       </section>
     </div>
   );

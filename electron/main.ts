@@ -412,6 +412,11 @@ function registerIpcHandlers(): void {
     broadcastState();
   });
 
+  ipcMain.handle('mission:resetAllData', () => {
+    controller.resetAllData();
+    broadcastState();
+  });
+
   ipcMain.handle('mission:exportBackup', async () => {
     if (!mainWindow) return { canceled: true };
     const result = await dialog.showSaveDialog(mainWindow, {

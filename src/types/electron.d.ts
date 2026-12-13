@@ -78,6 +78,7 @@ export interface MissionAPI {
     reason: string
   ) => Promise<HolidayEntry[]>;
   removeHoliday: (dateKey: string) => Promise<void>;
+  resetAllData: () => Promise<void>;
 
   exportBackup: () => Promise<{ canceled: boolean; filePath?: string }>;
   importBackup: () => Promise<{ canceled: boolean; filePath?: string }>;

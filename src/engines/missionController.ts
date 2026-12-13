@@ -664,6 +664,10 @@ export class MissionController {
     this.db.deleteHoliday(dateKey);
   }
 
+  resetAllData(): void {
+    this.db.resetAllData();
+  }
+
   // ---- Dashboard Snapshot ----
 
   getDashboardSnapshot(nowMs: number = Date.now()): DashboardSnapshot {

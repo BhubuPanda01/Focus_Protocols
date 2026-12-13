@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('missionAPI', {
   applyHolidayRange: (startDateKey, endDateKey, reason) =>
     ipcRenderer.invoke('mission:applyHolidayRange', startDateKey, endDateKey, reason),
   removeHoliday: (dateKey) => ipcRenderer.invoke('mission:removeHoliday', dateKey),
+  resetAllData: () => ipcRenderer.invoke('mission:resetAllData'),
 
   exportBackup: () => ipcRenderer.invoke('mission:exportBackup'),
   importBackup: () => ipcRenderer.invoke('mission:importBackup'),

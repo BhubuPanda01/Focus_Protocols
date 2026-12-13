@@ -692,6 +692,11 @@ export function createWebMissionApi(): MissionAPI {
       notify();
     },
 
+    resetAllData: async () => {
+      localStorage.removeItem(STORAGE_KEY);
+      notify();
+    },
+
     exportBackup: async () => {
       const data = JSON.stringify(loadStore(), null, 2);
       downloadBlob(

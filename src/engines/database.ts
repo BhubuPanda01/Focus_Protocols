@@ -939,6 +939,29 @@ export class MissionDatabase {
     });
   }
 
+  resetAllData(): void {
+    this.runTransaction(() => {
+      this.db.run('DELETE FROM session_audit_log;');
+      this.db.run('DELETE FROM study_sessions;');
+      this.db.run('DELETE FROM daily_category_usage;');
+      this.db.run('DELETE FROM time_bank_transactions;');
+      this.db.run('DELETE FROM scratch_cards;');
+      this.db.run('DELETE FROM earned_badges;');
+      this.db.run('DELETE FROM holidays;');
+      this.db.run(
+        `UPDATE active_session SET status='IDLE', session_id=NULL, started_at_ms=NULL, paused_at_ms=NULL, total_paused_ms=0, last_heartbeat_ms=NULL, suspended_at_ms=NULL, recovery_reason='NONE', note='' WHERE id=1;`
+      );
+      this.db.run(
+        `UPDATE active_non_study SET status='IDLE', category_key=NULL, category_label='', started_at_ms=NULL, note='' WHERE id=1;`
+      );
+      this.db.run(`UPDATE sleep_state SET is_sleeping=0, sleep_started_at_ms=NULL WHERE id=1;`);
+      this.db.run('UPDATE settings SET json=?, updated_at_ms=? WHERE id=1;', [
+        JSON.stringify(DEFAULT_SETTINGS),
+        Date.now(),
+      ]);
+    });
+  }
+
   // ---- Backup & Export ----
 
   exportDatabaseBinary(): Uint8Array {
