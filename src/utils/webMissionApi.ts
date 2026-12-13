@@ -226,6 +226,8 @@ export function createWebMissionApi(): MissionAPI {
     }
 
     const unscratchedCardsCount = store.scratchCards.filter((c) => !c.scratchedAtMs).length;
+    const todayBreaks = (store.breakLogs || []).filter((b) => b.dateKey === todayKey);
+    const todayAwaySeconds = todayBreaks.reduce((sum, b) => sum + b.totalGapSeconds, 0);
 
     return {
       settings: store.settings,
@@ -233,6 +235,8 @@ export function createWebMissionApi(): MissionAPI {
       activeSession,
       holidays: store.holidays || [],
       recentGap,
+      todayBreaks,
+      todayAwaySeconds,
       totalFocusedMs,
       todayFocusedMs,
       totalCompletedSessions: store.sessions.length,

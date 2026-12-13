@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Award,
   CalendarOff,
+  Coffee,
   Flame,
   Gift,
   Pause,
@@ -207,6 +208,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const dailyTargetMs = Math.max(1, snapshot.settings.dailyStudyTargetHours || 13) * 3600000;
   const dailyProgressPct = Math.min(100, (snapshot.todayFocusedMs / dailyTargetMs) * 100);
+  const nowDt = new Date(countdown.nowMs);
+  const todayFormatted = `${String(nowDt.getDate()).padStart(2, '0')}-${String(
+    nowDt.getMonth() + 1
+  ).padStart(2, '0')}-${nowDt.getFullYear()}`;
 
   return (
     <div className="space-y-6">
@@ -540,6 +545,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </button>
       </div>
+
+      {/* Away Today Card (Present Day Break Timings) */}
+      <section className="bg-[#10141E] border border-[#1F2738] rounded-2xl p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Coffee className="w-4 h-4 text-[#FBBF24]" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8A94A6]">
+              Away Today · <span className="font-mono text-white">{todayFormatted}</span>
+            </h3>
+          </div>
+          <div className="text-sm font-mono font-semibold text-[#FBBF24]">
+            {snapshot.todayAwaySeconds === 0
+              ? '0m away'
+              : `${formatAwayLabel(snapshot.todayAwaySeconds)} away`}
+          </div>
+        </div>
+
+        {snapshot.todayBreaks.length === 0 ? (
+          <div className="text-xs text-[#8A94A6]">
+            No breaks logged yet for {todayFormatted}.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {snapshot.todayBreaks.map((b) => (
+              <div
+                key={b.id}
+                className="flex items-center justify-between gap-3 bg-[#161B28]/70 border border-[#1F2738] rounded-xl px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono text-white font-medium">
+                    {formatLocalTime(b.fromMs)} – {formatLocalTime(b.toMs)}
+                  </div>
+                  <div className="text-[11px] text-[#8A94A6] truncate mt-0.5">
+                    {b.segments.map((s) => `${s.minutes}m ${s.tagLabel}`).join(' · ')}
+                  </div>
+                </div>
+                <span className="font-mono text-[#FBBF24] shrink-0">
+                  {formatAwayLabel(b.totalGapSeconds)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Break Breakdown Modal on Re-Clock-In */}
       {showBreakModal && snapshot.recentGap && (

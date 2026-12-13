@@ -492,12 +492,17 @@ export class MissionController {
       }
     }
 
+    const todayBreaks = this.db.getBreakLogs(200).filter((b) => b.dateKey === todayKey);
+    const todayAwaySeconds = todayBreaks.reduce((sum, b) => sum + b.totalGapSeconds, 0);
+
     return {
       settings,
       countdown,
       activeSession,
       holidays,
       recentGap,
+      todayBreaks,
+      todayAwaySeconds,
       totalFocusedMs,
       todayFocusedMs,
       totalCompletedSessions: sessions.length,

@@ -193,6 +193,8 @@ export interface DashboardSnapshot {
   activeSession: ActiveSessionState;
   holidays: HolidayEntry[];
   recentGap: StudyGapSuggestion | null;
+  todayBreaks: BreakLogEntry[];
+  todayAwaySeconds: number;
   totalFocusedMs: number;
   todayFocusedMs: number;
   totalCompletedSessions: number;
