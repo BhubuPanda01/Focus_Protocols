@@ -88,6 +88,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   }, [snapshot.activeSession.status, snapshot.activeSession.note]);
 
+  // Open Break Breakdown modal whenever we are RUNNING after a previous Clock-Out gap
+  useEffect(() => {
+    if (
+      snapshot.activeSession.status === 'RUNNING' &&
+      snapshot.recentGap &&
+      snapshot.recentGap.fromMs !== handledGapFromMs &&
+      !showBreakModal
+    ) {
+      setSegments([]);
+      setSelectedTag('meals');
+      setSegmentMinutes(Math.max(1, Math.min(30, snapshot.recentGap.gapMinutes)));
+      setShowBreakModal(true);
+    }
+  }, [
+    snapshot.activeSession.status,
+    snapshot.recentGap,
+    handledGapFromMs,
+    showBreakModal,
+  ]);
+
   const { activeSession, countdown, streak } = snapshot;
   const isRunning = activeSession.status === 'RUNNING';
   const isPaused = activeSession.status === 'PAUSED';
@@ -113,19 +133,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const handleClockInClick = async () => {
-    const gapToAsk =
-      snapshot.recentGap && snapshot.recentGap.fromMs !== handledGapFromMs
-        ? snapshot.recentGap
-        : null;
-
     await handleAction(() => onClockIn(noteInput));
-
-    if (gapToAsk) {
-      setSegments([]);
-      setSelectedTag('meals');
-      setSegmentMinutes(Math.max(1, Math.min(30, gapToAsk.gapMinutes)));
-      setShowBreakModal(true);
-    }
   };
 
   const totalGapMinutes = snapshot.recentGap ? Math.max(1, snapshot.recentGap.gapMinutes) : 0;
