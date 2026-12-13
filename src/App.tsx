@@ -264,6 +264,7 @@ export function App() {
               onResume={handleResume}
               onClockOut={handleClockOut}
               onDismissRecovery={handleDismissRecovery}
+              onRefresh={refreshSnapshot}
               onNavigate={setActiveTab}
             />
           )}

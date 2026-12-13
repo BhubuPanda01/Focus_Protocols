@@ -222,6 +222,12 @@ export interface StreakStats {
   }>;
 }
 
+export interface StudyGapSuggestion {
+  gapMinutes: number;
+  fromMs: number;
+  toMs: number;
+}
+
 export interface DashboardSnapshot {
   settings: AppSettings;
   countdown: ExamCountdownStats;
@@ -229,6 +235,7 @@ export interface DashboardSnapshot {
   activeNonStudy: ActiveNonStudyState;
   sleepState: SleepLogState;
   holidays: HolidayEntry[];
+  recentGap: StudyGapSuggestion | null;
   totalFocusedMs: number;
   todayFocusedMs: number;
   totalCompletedSessions: number;

@@ -26,6 +26,7 @@ import {
   ScratchCard,
   SessionAuditEntry,
   SleepLogState,
+  StudyGapSuggestion,
   StudySession,
   TimeBankTransaction,
 } from '../shared/types';
@@ -258,6 +259,20 @@ export function createWebMissionApi(): MissionAPI {
           : 0,
     };
 
+    let recentGap: StudyGapSuggestion | null = null;
+    const todaySessions = store.sessions.filter((s) => s.dateKey === todayKey);
+    if (todaySessions.length > 0) {
+      const latestCompleted = todaySessions[0];
+      const gapEndMs =
+        activeSession.status !== 'IDLE' && activeSession.startedAtMs !== null
+          ? activeSession.startedAtMs
+          : nowMs;
+      const gapMin = Math.floor((gapEndMs - latestCompleted.endedAtMs) / 60000);
+      if (gapMin >= 10 && gapMin <= 240) {
+        recentGap = { gapMinutes: gapMin, fromMs: latestCompleted.endedAtMs, toMs: gapEndMs };
+      }
+    }
+
     return {
       settings: store.settings,
       countdown,
@@ -265,6 +280,7 @@ export function createWebMissionApi(): MissionAPI {
       activeNonStudy,
       sleepState: store.sleepState,
       holidays: store.holidays || [],
+      recentGap,
       totalFocusedMs,
       todayFocusedMs,
       totalCompletedSessions: store.sessions.length,

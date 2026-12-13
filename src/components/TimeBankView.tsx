@@ -2,12 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  Coffee,
+  CheckCheck,
   HeartHandshake,
   Info,
   Moon,
-  Play,
-  Square,
   Sun,
   Wallet,
 } from 'lucide-react';
@@ -19,7 +17,6 @@ import {
   TimeBankTransaction,
 } from '../shared/types';
 import {
-  formatClockTimer,
   formatHoursMinutesFromMinutes,
   formatLocalDateTime,
   formatLocalTime,
@@ -43,8 +40,6 @@ export const TimeBankView: React.FC<TimeBankViewProps> = ({
   const [transferH, setTransferH] = useState(1);
   const [transferM, setTransferM] = useState(0);
   const [transferNote, setTransferNote] = useState('');
-  const [selectedBreakCat, setSelectedBreakCat] = useState<NonStudyCategoryKey>('meals');
-  const [breakElapsedMs, setBreakElapsedMs] = useState(activeNonStudy.elapsedMs);
   const [sleepElapsedMin, setSleepElapsedMin] = useState(0);
   const [bedTimeStr, setBedTimeStr] = useState('23:30');
   const [wakeTimeStr, setWakeTimeStr] = useState('06:30');
@@ -52,18 +47,6 @@ export const TimeBankView: React.FC<TimeBankViewProps> = ({
     null
   );
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (activeNonStudy.status === 'RUNNING' && activeNonStudy.startedAtMs !== null) {
-      const update = () =>
-        setBreakElapsedMs(Math.max(0, Date.now() - (activeNonStudy.startedAtMs || Date.now())));
-      update();
-      const t = setInterval(update, 500);
-      return () => clearInterval(t);
-    } else {
-      setBreakElapsedMs(0);
-    }
-  }, [activeNonStudy.status, activeNonStudy.startedAtMs]);
 
   useEffect(() => {
     if (sleepState.isSleeping && sleepState.sleepStartedAtMs !== null) {
@@ -101,34 +84,41 @@ export const TimeBankView: React.FC<TimeBankViewProps> = ({
     setActualInputs(initial);
   }, [summary.dateKey, summary.categories]);
 
-  const handleStartBreak = async () => {
+  const handleMarkAllAsPlanned = async () => {
     setBusy(true);
     setFeedback(null);
     try {
-      await window.missionAPI.startNonStudyBreak(selectedBreakCat);
-      await onRefresh();
+      for (const cat of summary.categories) {
+        if (cat.actualLoggedMinutes === null) {
+          await window.missionAPI.logNonStudyUnused(cat.key, cat.allocatedMinutes, 'As planned');
+        }
+      }
+      await Promise.all([onRefresh(), loadTransactions()]);
+      setFeedback({
+        type: 'ok',
+        text: 'All unlogged non-study categories marked as planned for today.',
+      });
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Failed to start break.' });
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to update routine.',
+      });
     } finally {
       setBusy(false);
     }
   };
 
-  const handleStopBreak = async () => {
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const res = await window.missionAPI.stopNonStudyBreak();
-      await onRefresh();
-      setFeedback({
-        type: 'ok',
-        text: `Logged ${formatHoursMinutesFromMinutes(res.loggedMinutes)} to ${res.categoryLabel} (Today total: ${formatHoursMinutesFromMinutes(res.totalActualMinutesToday)}).`,
-      });
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Failed to stop break.' });
-    } finally {
-      setBusy(false);
-    }
+  const adjustActualInput = (key: NonStudyCategoryKey, deltaMinutes: number, setExact?: number) => {
+    setActualInputs((prev) => {
+      const cur = prev[key] || { h: 0, m: 0 };
+      const curMin = Math.floor(cur.h || 0) * 60 + Math.floor(cur.m || 0);
+      const nextMin =
+        setExact !== undefined ? Math.max(0, setExact) : Math.max(0, Math.min(1440, curMin + deltaMinutes));
+      return {
+        ...prev,
+        [key]: { h: Math.floor(nextMin / 60), m: nextMin % 60 },
+      };
+    });
   };
 
   const handleStartSleep = async () => {
@@ -314,65 +304,39 @@ export const TimeBankView: React.FC<TimeBankViewProps> = ({
         </div>
       )}
 
-      {/* Non-Study Break Timer & Shutdown-Safe Sleep Tracker */}
+      {/* 1-Tap Daily Routine Check-In & Shutdown-Safe Sleep Tracker */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Break / Non-Study Activity Timer */}
-        <section className="bg-[#11141C] border border-[#222836] rounded-2xl p-6 space-y-4">
+        {/* Zero-Timer Daily Routine Check-In */}
+        <section className="bg-[#11141C] border border-[#222836] rounded-2xl p-6 flex flex-col justify-between space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-white">Non-Study Break Timer</h2>
+              <h2 className="text-base font-semibold text-white">1-Tap Routine Check-In</h2>
               <p className="text-xs text-[#8A94A6] mt-0.5">
-                Track meals, exercise, bathing, or breaks in real time so your actual non-study
-                usage is calculated automatically.
+                No need to run timers for brushing, bathing, or meals. Use the quick chips below
+                to adjust only what differed from your plan, or mark the rest as planned.
               </p>
             </div>
-            <Coffee className="w-5 h-5 text-[#9D8DF1] shrink-0" />
+            <CheckCheck className="w-5 h-5 text-[#9D8DF1] shrink-0" />
           </div>
 
-          {activeNonStudy.status === 'RUNNING' ? (
-            <div className="bg-[#171B26] border border-[#9D8DF1]/35 rounded-xl p-4 flex items-center justify-between gap-4">
-              <div>
-                <div className="text-xs text-[#9D8DF1] font-medium">
-                  Timing: {activeNonStudy.categoryLabel}
-                </div>
-                <div className="text-2xl font-mono font-semibold text-white mt-1">
-                  {formatClockTimer(breakElapsedMs)}
-                </div>
-              </div>
-              <button
-                disabled={busy}
-                onClick={handleStopBreak}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#F87171]/15 hover:bg-[#F87171]/25 border border-[#F87171]/40 text-[#F87171] text-xs font-semibold transition-colors"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" />
-                Stop & Log Break
-              </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#171B26]/70 border border-[#222836] rounded-xl px-4 py-3">
+            <div className="text-xs text-[#8A94A6]">
+              Logged today:{' '}
+              <span className="font-mono text-white font-semibold">
+                {summary.categories.filter((c) => c.actualLoggedMinutes !== null).length} /{' '}
+                {summary.categories.length}
+              </span>{' '}
+              categories
             </div>
-          ) : (
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-              <select
-                value={selectedBreakCat}
-                onChange={(e) => setSelectedBreakCat(e.target.value as NonStudyCategoryKey)}
-                className="flex-1 bg-[#0B0D12] border border-[#2A3142] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#9D8DF1]"
-              >
-                {summary.categories
-                  .filter((c) => c.key !== 'sleep')
-                  .map((c) => (
-                    <option key={c.key} value={c.key}>
-                      {c.label}
-                    </option>
-                  ))}
-              </select>
-              <button
-                disabled={busy}
-                onClick={handleStartBreak}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#9D8DF1] hover:bg-[#8B7AE8] text-[#0B0D12] text-xs font-semibold transition-colors shrink-0"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                Start Break Timer
-              </button>
-            </div>
-          )}
+            <button
+              disabled={busy}
+              onClick={handleMarkAllAsPlanned}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#9D8DF1] hover:bg-[#8B7AE8] text-[#0B0D12] text-xs font-semibold transition-colors disabled:opacity-50"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              Mark Remaining As Planned
+            </button>
+          </div>
         </section>
 
         {/* Shutdown-Safe Sleep Tracker */}
@@ -501,8 +465,31 @@ export const TimeBankView: React.FC<TimeBankViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[11px] text-[#8A94A6]">Actual:</span>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => adjustActualInput(cat.key, -30)}
+                      className="px-2 py-1 rounded-md bg-[#0B0D12] hover:bg-[#222836] border border-[#2A3142] text-[11px] font-mono text-[#8A94A6] hover:text-white"
+                      title="Subtract 30 minutes"
+                    >
+                      -30m
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adjustActualInput(cat.key, -15)}
+                      className="px-2 py-1 rounded-md bg-[#0B0D12] hover:bg-[#222836] border border-[#2A3142] text-[11px] font-mono text-[#8A94A6] hover:text-white"
+                      title="Subtract 15 minutes"
+                    >
+                      -15m
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adjustActualInput(cat.key, 0, cat.allocatedMinutes)}
+                      className="px-2 py-1 rounded-md bg-[#0B0D12] hover:bg-[#222836] border border-[#2A3142] text-[11px] text-[#8A94A6] hover:text-white"
+                      title="Reset to allocated"
+                    >
+                      Plan
+                    </button>
                     <input
                       type="number"
                       min={0}
@@ -514,7 +501,7 @@ export const TimeBankView: React.FC<TimeBankViewProps> = ({
                           [cat.key]: { ...inp, h: Number(e.target.value) },
                         }))
                       }
-                      className="w-12 bg-[#0B0D12] border border-[#2A3142] rounded-lg px-2 py-1 text-center font-mono text-xs text-white focus:outline-none focus:border-[#9D8DF1]"
+                      className="w-11 bg-[#0B0D12] border border-[#2A3142] rounded-lg px-1.5 py-1 text-center font-mono text-xs text-white focus:outline-none focus:border-[#9D8DF1]"
                     />
                     <span className="text-xs text-[#8A94A6]">h</span>
                     <input
@@ -528,7 +515,7 @@ export const TimeBankView: React.FC<TimeBankViewProps> = ({
                           [cat.key]: { ...inp, m: Number(e.target.value) },
                         }))
                       }
-                      className="w-12 bg-[#0B0D12] border border-[#2A3142] rounded-lg px-2 py-1 text-center font-mono text-xs text-white focus:outline-none focus:border-[#9D8DF1]"
+                      className="w-11 bg-[#0B0D12] border border-[#2A3142] rounded-lg px-1.5 py-1 text-center font-mono text-xs text-white focus:outline-none focus:border-[#9D8DF1]"
                     />
                     <span className="text-xs text-[#8A94A6]">m</span>
 

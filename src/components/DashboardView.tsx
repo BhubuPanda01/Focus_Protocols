@@ -12,10 +12,11 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { DashboardSnapshot } from '../shared/types';
+import { DashboardSnapshot, NonStudyCategoryKey } from '../shared/types';
 import {
   formatClockTimer,
   formatDecimalHours,
+  formatHoursMinutesFromMinutes,
   formatHoursMinutesFromMs,
   formatLocalTime,
 } from '../utils/format';
@@ -28,6 +29,7 @@ interface DashboardViewProps {
   onResume: () => Promise<void>;
   onClockOut: () => Promise<void>;
   onDismissRecovery: () => Promise<void>;
+  onRefresh: () => Promise<void>;
   onNavigate: (tab: 'dashboard' | 'timebank' | 'rewards' | 'history' | 'badges' | 'settings') => void;
 }
 
@@ -39,10 +41,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onResume,
   onClockOut,
   onDismissRecovery,
+  onRefresh,
   onNavigate,
 }) => {
   const [noteInput, setNoteInput] = useState(snapshot.activeSession.note || '');
   const [busy, setBusy] = useState(false);
+  const [dismissedGapFromMs, setDismissedGapFromMs] = useState<number | null>(null);
+  const [gapFeedback, setGapFeedback] = useState<string | null>(null);
+
+  // Holiday modal state
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [holStart, setHolStart] = useState(todayIso);
+  const [holEnd, setHolEnd] = useState(todayIso);
+  const [holReason, setHolReason] = useState('');
+  const [holError, setHolError] = useState<string | null>(null);
 
   useEffect(() => {
     if (snapshot.activeSession.status !== 'IDLE') {
@@ -65,6 +78,43 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const handleTagGap = async (categoryKey: NonStudyCategoryKey) => {
+    if (!snapshot.recentGap) return;
+    const cat = snapshot.timeBank.categories.find((c) => c.key === categoryKey);
+    const prevActual = cat?.actualLoggedMinutes ?? 0;
+    const nextActual = prevActual + snapshot.recentGap.gapMinutes;
+    await window.missionAPI.logNonStudyUnused(
+      categoryKey,
+      nextActual,
+      `Auto-tagged ${snapshot.recentGap.gapMinutes}m study gap`
+    );
+    setDismissedGapFromMs(snapshot.recentGap.fromMs);
+    setGapFeedback(
+      `Logged ${formatHoursMinutesFromMinutes(snapshot.recentGap.gapMinutes)} to ${cat?.label || categoryKey}.`
+    );
+    await onRefresh();
+  };
+
+  const handleApplyHolidayModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setHolError(null);
+    try {
+      await window.missionAPI.applyHolidayRange(
+        holStart,
+        holEnd,
+        holReason || 'Planned Holiday / Leave'
+      );
+      setShowHolidayModal(false);
+      setHolReason('');
+      await onRefresh();
+    } catch (err) {
+      setHolError(err instanceof Error ? err.message : 'Failed to apply holiday.');
+    }
+  };
+
+  const showGapBanner =
+    snapshot.recentGap && snapshot.recentGap.fromMs !== dismissedGapFromMs;
+
   return (
     <div className="space-y-6">
       {/* Sleep Wake-Up Prompt */}
@@ -86,6 +136,51 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           >
             Log Wake-Up in Time Bank
           </button>
+        </div>
+      )}
+
+      {/* Smart Study-Gap Detector Banner */}
+      {showGapBanner && snapshot.recentGap && (
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#171B26] border border-[#2A3142] rounded-xl px-4 py-3 text-xs">
+          <div className="text-[#E5E7EB]">
+            Away for{' '}
+            <span className="font-mono font-semibold text-[#9D8DF1]">
+              {formatHoursMinutesFromMinutes(snapshot.recentGap.gapMinutes)}
+            </span>{' '}
+            ({formatLocalTime(snapshot.recentGap.fromMs)} –{' '}
+            {formatLocalTime(snapshot.recentGap.toMs)}). Tag this break?
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['meals', 'Meals'],
+                ['refreshment', 'Refreshment'],
+                ['bathing', 'Bathing'],
+                ['exercise', 'Exercise'],
+                ['selfCare', 'Self-Care'],
+              ] as Array<[NonStudyCategoryKey, string]>
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                onClick={() => handleTagGap(k)}
+                className="px-2.5 py-1 rounded-lg bg-[#0B0D12] hover:bg-[#9D8DF1]/20 border border-[#2A3142] hover:border-[#9D8DF1]/40 text-white text-[11px] transition-colors"
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              onClick={() => setDismissedGapFromMs(snapshot.recentGap!.fromMs)}
+              className="px-2 py-1 text-[#8A94A6] hover:text-white text-[11px]"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {gapFeedback && (
+        <div className="text-xs text-[#34D399] bg-[#34D399]/10 border border-[#34D399]/25 rounded-xl px-4 py-2">
+          {gapFeedback}
         </div>
       )}
 
@@ -313,10 +408,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* LOWER SECTION: Today's Focus · Time Bank · Recent Achievements & Latest Reward */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-[#11141C] border border-[#222836] rounded-2xl p-5 space-y-2">
-          <div className="text-xs uppercase tracking-wider text-[#8A94A6]">Today&apos;s Focus</div>
-          <div className="text-2xl font-semibold font-mono text-white">
-            {formatHoursMinutesFromMs(snapshot.todayFocusedMs)}
+        <div className="bg-[#11141C] border border-[#222836] rounded-2xl p-5 space-y-2 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs uppercase tracking-wider text-[#8A94A6]">
+                Today&apos;s Focus
+              </div>
+              <button
+                onClick={() => setShowHolidayModal(true)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#171B26] hover:bg-[#222836] border border-[#2A3142] text-[11px] text-[#34D399] font-medium transition-colors"
+              >
+                <CalendarOff className="w-3 h-3" />
+                Apply Holiday
+              </button>
+            </div>
+            <div className="text-2xl font-semibold font-mono text-white mt-2">
+              {formatHoursMinutesFromMs(snapshot.todayFocusedMs)}
+            </div>
           </div>
           <div className="text-xs text-[#8A94A6]">
             {streak.todayIsHoliday ? (
@@ -398,6 +506,84 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </button>
       </div>
+
+      {/* Quick Apply Holiday Modal */}
+      {showHolidayModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleApplyHolidayModal}
+            className="w-full max-w-md bg-[#11141C] border border-[#2A3142] rounded-2xl p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-white">Apply for Leave / Holiday</h3>
+                <p className="text-xs text-[#8A94A6] mt-1">
+                  Your study streak is preserved on holiday dates even if you do not clock in.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHolidayModal(false)}
+                className="text-[#8A94A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-[#8A94A6] mb-1">From Date</label>
+                <input
+                  type="date"
+                  required
+                  value={holStart}
+                  onChange={(e) => setHolStart(e.target.value)}
+                  className="w-full bg-[#0B0D12] border border-[#2A3142] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#9D8DF1]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#8A94A6] mb-1">To Date</label>
+                <input
+                  type="date"
+                  required
+                  value={holEnd}
+                  onChange={(e) => setHolEnd(e.target.value)}
+                  className="w-full bg-[#0B0D12] border border-[#2A3142] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#9D8DF1]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#8A94A6] mb-1">Reason</label>
+              <input
+                type="text"
+                placeholder="e.g., Family function / Rest day"
+                value={holReason}
+                onChange={(e) => setHolReason(e.target.value)}
+                className="w-full bg-[#0B0D12] border border-[#2A3142] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#9D8DF1]"
+              />
+            </div>
+
+            {holError && <div className="text-xs text-[#F87171]">{holError}</div>}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowHolidayModal(false)}
+                className="px-4 py-2 rounded-lg text-xs text-[#8A94A6] hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#34D399] text-[#0B0D12] text-xs font-semibold"
+              >
+                Apply Holiday
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };
