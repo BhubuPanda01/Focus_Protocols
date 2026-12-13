@@ -21,5 +21,10 @@
     "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": [
+    "src/engines/database.ts",
+    "src/engines/missionController.ts",
+    "src/__tests__"
+  ]
 }

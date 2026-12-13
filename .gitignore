@@ -12,6 +12,8 @@ dist
 dist-ssr
 release
 dist_electron
+electron/dist
+electron_err.txt
 *.local
 
 # Editor directories and files

@@ -1,0 +1,374 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Award,
+  Flame,
+  Gift,
+  Pause,
+  Play,
+  Square,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { DashboardSnapshot } from '../shared/types';
+import {
+  formatClockTimer,
+  formatDecimalHours,
+  formatHoursMinutesFromMs,
+  formatLocalTime,
+} from '../utils/format';
+
+interface DashboardViewProps {
+  snapshot: DashboardSnapshot;
+  liveElapsedMs: number;
+  onClockIn: (note: string) => Promise<void>;
+  onPause: () => Promise<void>;
+  onResume: () => Promise<void>;
+  onClockOut: () => Promise<void>;
+  onDismissRecovery: () => Promise<void>;
+  onNavigate: (tab: 'dashboard' | 'timebank' | 'rewards' | 'history' | 'badges' | 'settings') => void;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  snapshot,
+  liveElapsedMs,
+  onClockIn,
+  onPause,
+  onResume,
+  onClockOut,
+  onDismissRecovery,
+  onNavigate,
+}) => {
+  const [noteInput, setNoteInput] = useState(snapshot.activeSession.note || '');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (snapshot.activeSession.status !== 'IDLE') {
+      setNoteInput(snapshot.activeSession.note || '');
+    }
+  }, [snapshot.activeSession.status, snapshot.activeSession.note]);
+
+  const { activeSession, countdown, streak, timeBank } = snapshot;
+  const isRunning = activeSession.status === 'RUNNING';
+  const isPaused = activeSession.status === 'PAUSED';
+  const isIdle = activeSession.status === 'IDLE';
+
+  const handleAction = async (fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Crash / System Sleep Recovery Banner */}
+      {activeSession.recoveryReason !== 'NONE' && (
+        <div className="flex items-center justify-between gap-4 bg-[#FBBF24]/10 border border-[#FBBF24]/30 rounded-xl px-4 py-3 text-sm">
+          <div className="flex items-center gap-3 text-[#FBBF24]">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              {activeSession.recoveryReason === 'SYSTEM_SLEEP'
+                ? 'System sleep detected — your active study session was automatically paused so sleep time is not counted.'
+                : 'Active study session recovered from previous run using persistent timestamps.'}
+            </span>
+          </div>
+          <button
+            onClick={onDismissRecovery}
+            className="text-[#FBBF24] hover:text-white p-1 rounded-lg transition-colors"
+            title="Dismiss"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* TOP SECTION: Mission 23 May 2027 · Remaining Prep Hours · Overall Progress */}
+      <section className="bg-[#11141C] border border-[#222836] rounded-2xl p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div>
+            <div className="flex items-center gap-2.5 text-xs font-medium text-[#9D8DF1] tracking-wide uppercase">
+              <span className="inline-block w-2 h-2 rounded-full bg-[#9D8DF1]" />
+              Mission 23 May 2027 · {snapshot.settings.examName}
+            </div>
+            <div className="mt-2 flex items-baseline gap-3">
+              <span className="text-3xl sm:text-4xl font-semibold font-mono tracking-tight text-white">
+                {countdown.remainingHours.toLocaleString()}h{' '}
+                {String(countdown.remainingMinutesPart).padStart(2, '0')}m
+              </span>
+              <span className="text-xs text-[#8A94A6]">
+                remaining until 20 May 2027, 23:59:59
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-6 lg:text-right border-t lg:border-t-0 pt-4 lg:pt-0 border-[#1E2432]">
+            <div>
+              <div className="text-[11px] uppercase tracking-wider text-[#8A94A6]">
+                Available Study
+              </div>
+              <div className="text-lg font-semibold font-mono text-white mt-0.5">
+                {countdown.plannedRemainingStudyHours.toLocaleString()}h
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] uppercase tracking-wider text-[#8A94A6]">
+                Target Remaining
+              </div>
+              <div className="text-lg font-semibold font-mono text-white mt-0.5">
+                {snapshot.totalStudyHoursRemaining.toFixed(1)}h
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] uppercase tracking-wider text-[#8A94A6]">
+                Overall Progress
+              </div>
+              <div className="text-lg font-semibold font-mono text-[#9D8DF1] mt-0.5">
+                {snapshot.overallProgressPercent.toFixed(1)}%
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* CENTRAL SECTION: Clock-In/Out + Next Scratch Card Milestone */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Corporate-Style Clock-In / Clock-Out */}
+        <section className="lg:col-span-7 bg-[#11141C] border border-[#222836] rounded-2xl p-6 flex flex-col justify-between space-y-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-medium text-[#8A94A6]">Focus Attendance</h2>
+              <div className="flex items-center gap-2 mt-1">
+                <span
+                  className={`inline-block w-2 h-2 rounded-full ${
+                    isRunning
+                      ? 'bg-[#34D399] animate-pulse'
+                      : isPaused
+                        ? 'bg-[#FBBF24]'
+                        : 'bg-[#4B5563]'
+                  }`}
+                />
+                <span className="text-xs font-medium text-white">
+                  {isRunning
+                    ? `Clocked In since ${activeSession.startedAtMs ? formatLocalTime(activeSession.startedAtMs) : ''}`
+                    : isPaused
+                      ? 'Session Paused'
+                      : 'Ready to Clock In'}
+                </span>
+              </div>
+            </div>
+
+            {snapshot.unscratchedCardsCount > 0 && (
+              <button
+                onClick={() => onNavigate('rewards')}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#9D8DF1]/15 border border-[#9D8DF1]/40 text-[#9D8DF1] text-xs font-medium hover:bg-[#9D8DF1]/25 transition-colors"
+              >
+                <Gift className="w-3.5 h-3.5" />
+                {snapshot.unscratchedCardsCount} Scratch Card Ready
+              </button>
+            )}
+          </div>
+
+          <div className="py-2">
+            <div className="text-5xl sm:text-6xl font-mono font-semibold tracking-tight text-white">
+              {formatClockTimer(liveElapsedMs)}
+            </div>
+            <div className="mt-4">
+              <input
+                type="text"
+                placeholder="Optional focus subject (e.g., GS2 Polity — Constitutional Bodies)"
+                value={noteInput}
+                disabled={!isIdle}
+                onChange={(e) => setNoteInput(e.target.value)}
+                className="w-full bg-[#0B0D12] border border-[#222836] rounded-xl px-3.5 py-2 text-sm text-white placeholder-[#5A6478] focus:outline-none focus:border-[#9D8DF1] disabled:opacity-60"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {isIdle ? (
+              <button
+                disabled={busy}
+                onClick={() => handleAction(() => onClockIn(noteInput))}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#9D8DF1] hover:bg-[#8B7AE8] text-[#0B0D12] font-semibold text-sm transition-colors disabled:opacity-50"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                CLOCK IN — START STUDY
+              </button>
+            ) : (
+              <>
+                {isRunning ? (
+                  <button
+                    disabled={busy}
+                    onClick={() => handleAction(onPause)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#171B26] hover:bg-[#1E2432] border border-[#2A3142] text-white font-medium text-sm transition-colors disabled:opacity-50"
+                  >
+                    <Pause className="w-4 h-4" />
+                    Pause Break
+                  </button>
+                ) : (
+                  <button
+                    disabled={busy}
+                    onClick={() => handleAction(onResume)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#34D399]/15 hover:bg-[#34D399]/25 border border-[#34D399]/40 text-[#34D399] font-medium text-sm transition-colors disabled:opacity-50"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    Resume Study
+                  </button>
+                )}
+
+                <button
+                  disabled={busy}
+                  onClick={() => handleAction(onClockOut)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#F87171]/15 hover:bg-[#F87171]/25 border border-[#F87171]/40 text-[#F87171] font-semibold text-sm transition-colors disabled:opacity-50"
+                >
+                  <Square className="w-4 h-4 fill-current" />
+                  CLOCK OUT — STOP STUDY
+                </button>
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* Reward Milestone & Cumulative Progress */}
+        <section className="lg:col-span-5 bg-[#11141C] border border-[#222836] rounded-2xl p-6 flex flex-col justify-between space-y-5">
+          <div className="flex items-start justify-between">
+            <div>
+              <div className="text-xs uppercase tracking-wider text-[#8A94A6]">
+                Total Accumulated Study
+              </div>
+              <div className="text-3xl font-semibold font-mono text-white mt-1">
+                {formatDecimalHours(snapshot.totalFocusedMs)}h
+              </div>
+              <div className="text-xs text-[#8A94A6] mt-0.5">
+                {formatHoursMinutesFromMs(snapshot.totalFocusedMs)} total focused
+              </div>
+            </div>
+
+            <div className="text-right">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#171B26] border border-[#222836] text-xs font-medium text-white">
+                <Flame className="w-3.5 h-3.5 text-[#FBBF24]" />
+                {streak.currentStreak}d Streak
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-[#171B26] border border-[#222836] rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[#8A94A6] font-medium">
+                NEXT SCRATCH CARD (#{snapshot.nextMilestoneNumber})
+              </span>
+              <span className="font-mono text-[#9D8DF1] font-semibold">
+                {snapshot.milestoneProgressPercent.toFixed(0)}%
+              </span>
+            </div>
+
+            <div className="text-sm font-mono text-white">
+              {snapshot.currentCycleHours.toFixed(1)} / {snapshot.milestoneHoursTarget} HOURS
+            </div>
+
+            <div className="h-2 w-full bg-[#0B0D12] rounded-full overflow-hidden">
+              <div
+                className="h-full bg-[#9D8DF1] rounded-full transition-all duration-300"
+                style={{ width: `${Math.min(100, snapshot.milestoneProgressPercent)}%` }}
+              />
+            </div>
+
+            <div className="text-xs text-[#8A94A6]">
+              <span className="font-mono text-white">
+                {snapshot.hoursRemainingToNextReward.toFixed(1)} hours
+              </span>{' '}
+              remaining to unlock next reward
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* LOWER SECTION: Today's Focus · Time Bank · Recent Achievements & Latest Reward */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="bg-[#11141C] border border-[#222836] rounded-2xl p-5 space-y-2">
+          <div className="text-xs uppercase tracking-wider text-[#8A94A6]">Today&apos;s Focus</div>
+          <div className="text-2xl font-semibold font-mono text-white">
+            {formatHoursMinutesFromMs(snapshot.todayFocusedMs)}
+          </div>
+          <div className="text-xs text-[#8A94A6]">
+            {streak.todayQualifies ? (
+              <span className="text-[#34D399]">
+                Qualifying day complete ({streak.dailyThresholdMinutes}m+ threshold met)
+              </span>
+            ) : (
+              <span>
+                {Math.max(
+                  0,
+                  streak.dailyThresholdMinutes - Math.floor(snapshot.todayFocusedMs / 60000)
+                )}
+                m to qualify today&apos;s streak
+              </span>
+            )}
+          </div>
+        </div>
+
+        <button
+          onClick={() => onNavigate('timebank')}
+          className="text-left bg-[#11141C] hover:border-[#2E364A] border border-[#222836] rounded-2xl p-5 space-y-2 transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs uppercase tracking-wider text-[#8A94A6]">
+            <span>Flexible Time Bank</span>
+            <Wallet className="w-3.5 h-3.5 text-[#9D8DF1]" />
+          </div>
+          <div className="text-2xl font-semibold font-mono text-white">
+            {Math.floor(timeBank.timeBankBalanceMinutes / 60)}h{' '}
+            {String(timeBank.timeBankBalanceMinutes % 60).padStart(2, '0')}m
+          </div>
+          <div className="text-xs text-[#8A94A6]">
+            Today&apos;s study budget:{' '}
+            <span className="text-white font-mono">
+              {Math.floor(timeBank.effectiveStudyAllocationMinutes / 60)}h{' '}
+              {String(timeBank.effectiveStudyAllocationMinutes % 60).padStart(2, '0')}m
+            </span>
+          </div>
+        </button>
+
+        <button
+          onClick={() =>
+            onNavigate(snapshot.latestReward ? 'rewards' : 'badges')
+          }
+          className="text-left bg-[#11141C] hover:border-[#2E364A] border border-[#222836] rounded-2xl p-5 space-y-2 transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs uppercase tracking-wider text-[#8A94A6]">
+            <span>Latest Reward & Badges</span>
+            <Award className="w-3.5 h-3.5 text-[#9D8DF1]" />
+          </div>
+          {snapshot.latestReward ? (
+            <>
+              <div className="text-sm font-semibold text-white truncate">
+                {snapshot.latestReward.scratchedAtMs
+                  ? snapshot.latestReward.rewardTitle
+                  : `Sealed Scratch Card #${snapshot.latestReward.milestoneNumber}`}
+              </div>
+              <div className="text-xs text-[#8A94A6]">
+                {snapshot.recentBadges.length > 0
+                  ? `Latest badge: ${snapshot.recentBadges[0].name}`
+                  : 'Complete 7 qualifying days for First Discipline Badge'}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-sm font-semibold text-white">
+                {snapshot.recentBadges.length > 0
+                  ? snapshot.recentBadges[0].name
+                  : 'No rewards unlocked yet'}
+              </div>
+              <div className="text-xs text-[#8A94A6]">
+                Reach {snapshot.milestoneHoursTarget}h to unlock your first scratch card
+              </div>
+            </>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+};
