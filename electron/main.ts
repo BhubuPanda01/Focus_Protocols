@@ -123,10 +123,10 @@ function updateTray(): void {
         ? `Paused · ${formatDurationMs(active.elapsedMs)}`
         : 'Idle · Ready to Clock In';
 
-  tray.setToolTip(`Mission 23 May 2027 — ${statusLabel}`);
+  tray.setToolTip(`Kairo — ${statusLabel}`);
 
   const menu = Menu.buildFromTemplate([
-    { label: 'Mission 23 May 2027', enabled: false },
+    { label: 'Kairo', enabled: false },
     { label: statusLabel, enabled: false },
     { type: 'separator' },
     {
@@ -208,7 +208,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#0B0D12',
-    title: 'Mission 23 May 2027 — UPSC CSE Focus System',
+    title: 'Kairo — UPSC CSE 2027',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {

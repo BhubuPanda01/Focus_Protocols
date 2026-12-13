@@ -14,8 +14,8 @@
     "desktop:build": "npm run build && electron-builder --win portable"
   },
   "build": {
-    "appId": "com.mission2027.upsc",
-    "productName": "Mission 23 May 2027",
+    "appId": "com.kairo.upsc2027",
+    "productName": "Kairo",
     "directories": {
       "output": "release"
     },
@@ -37,7 +37,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Mission 23 May 2027"
+      "shortcutName": "Kairo"
     }
   },
   "devDependencies": {

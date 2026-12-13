@@ -254,7 +254,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div>
             <div className="flex items-center gap-2.5 text-xs font-medium text-[#FBBF24] tracking-wide uppercase">
               <span className="inline-block w-2 h-2 rounded-full bg-[#F59E0B]" />
-              Mission 23 May 2027 · {snapshot.settings.examName}
+              Kairo · {snapshot.settings.examName}
             </div>
             <div className="mt-2 flex items-baseline gap-3">
               <span className="text-3xl sm:text-4xl font-semibold font-mono tracking-tight text-white">

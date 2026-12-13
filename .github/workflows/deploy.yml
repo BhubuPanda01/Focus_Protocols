@@ -1,4 +1,4 @@
-name: Deploy Mission 23 May 2027 to GitHub Pages
+name: Deploy Kairo to GitHub Pages
 
 on:
   push:

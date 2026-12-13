@@ -53,10 +53,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ initialSettings, onCom
           <div>
             <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#F59E0B]/10 border border-[#F59E0B]/30 text-[#FBBF24] text-xs font-medium mb-3">
               <Sparkles className="w-3.5 h-3.5" />
-              MISSION 23 MAY 2027 · INITIAL CALIBRATION
+              KAIRO · UPSC CSE 2027
             </div>
             <h1 className="text-2xl font-semibold tracking-tight text-white">
-              Set Your Mission Focus Target
+              Set Your Daily Focus Target
             </h1>
             <p className="text-sm text-[#8A94A6] mt-1.5">
               Every hour counts. Your preparation runs on cumulative focused study hours—never
@@ -165,7 +165,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ initialSettings, onCom
             disabled={saving}
             className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-40 text-[#090B10] font-semibold text-sm transition-colors"
           >
-            {saving ? 'Initializing Mission...' : 'Begin Mission 23 May 2027'}
+            {saving ? 'Initializing Kairo...' : 'Start Kairo'}
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>

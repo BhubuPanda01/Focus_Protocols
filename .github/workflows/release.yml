@@ -1,4 +1,4 @@
-name: Build and Release Mission 23 May 2027 Desktop
+name: Build and Release Kairo Desktop
 
 on:
   push:
@@ -40,13 +40,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          name: Mission 23 May 2027 (${{ github.ref_name }})
+          name: Kairo (${{ github.ref_name }})
           tag_name: ${{ github.ref_name }}
           draft: false
           prerelease: false
           body: |
-            # Mission 23 May 2027 — UPSC CSE Focus System (${{ github.ref_name }})
-            > *"Every hour counts. My mission ends on 20 May 2027."*
+            # Kairo — UPSC CSE 2027 Focus System (${{ github.ref_name }})
+            > *"Every hour counts. Until 20 May 2027."*
 
             ### Highlights
             * **Timestamp-Based Background Timer**: Electron main-process timer with SQLite persistence, system tray minimization, system sleep auto-pause, and crash recovery.

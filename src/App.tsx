@@ -94,7 +94,7 @@ export function App() {
   if (!snapshot) {
     return (
       <div className="min-h-screen bg-[#090B10] text-[#8A94A6] flex items-center justify-center text-sm">
-        Initializing Mission 23 May 2027...
+        Initializing Kairo...
       </div>
     );
   }
@@ -188,7 +188,7 @@ export function App() {
             <div className="text-[11px] font-semibold uppercase tracking-widest text-[#FBBF24]">
               UPSC CSE 2027
             </div>
-            <div className="text-sm font-semibold text-white mt-0.5">Mission 23 May</div>
+            <div className="text-base font-semibold tracking-tight text-white mt-0.5">Kairo</div>
           </div>
 
           <nav className="flex md:flex-col gap-1 overflow-x-auto">
