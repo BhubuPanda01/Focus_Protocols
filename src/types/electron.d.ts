@@ -1,14 +1,17 @@
 import {
+  ActiveNonStudyState,
   ActiveSessionState,
   AppSettings,
   ClockOutResult,
   CreditUnusedResult,
   DashboardSnapshot,
   EarnedBadge,
+  HolidayEntry,
   NonStudyCategoryKey,
   RewardItem,
   ScratchCard,
   SessionAuditEntry,
+  SleepLogState,
   StudySession,
   TimeBankTransaction,
 } from '../shared/types';
@@ -51,6 +54,30 @@ export interface MissionAPI {
   redeemCard: (cardId: string) => Promise<ScratchCard | null>;
 
   getEarnedBadges: () => Promise<EarnedBadge[]>;
+
+  startNonStudyBreak: (
+    categoryKey: NonStudyCategoryKey,
+    note?: string
+  ) => Promise<ActiveNonStudyState>;
+  stopNonStudyBreak: () => Promise<{
+    categoryKey: NonStudyCategoryKey;
+    categoryLabel: string;
+    loggedMinutes: number;
+    totalActualMinutesToday: number;
+  }>;
+
+  startSleep: () => Promise<SleepLogState>;
+  wakeUpAndLogSleep: (
+    creditUnused?: boolean
+  ) => Promise<{ sleptMinutes: number; creditResult: CreditUnusedResult }>;
+  cancelSleep: () => Promise<SleepLogState>;
+
+  applyHolidayRange: (
+    startDateKey: string,
+    endDateKey: string,
+    reason: string
+  ) => Promise<HolidayEntry[]>;
+  removeHoliday: (dateKey: string) => Promise<void>;
 
   exportBackup: () => Promise<{ canceled: boolean; filePath?: string }>;
   importBackup: () => Promise<{ canceled: boolean; filePath?: string }>;

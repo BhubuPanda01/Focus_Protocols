@@ -184,11 +184,32 @@ export interface ExamCountdownStats {
   targetStudyHours: number;
 }
 
+export interface HolidayEntry {
+  dateKey: string; // YYYY-MM-DD
+  reason: string;
+  createdAtMs: number;
+}
+
+export interface ActiveNonStudyState {
+  status: 'IDLE' | 'RUNNING';
+  categoryKey: NonStudyCategoryKey | null;
+  categoryLabel: string;
+  startedAtMs: number | null;
+  note: string;
+  elapsedMs: number;
+}
+
+export interface SleepLogState {
+  isSleeping: boolean;
+  sleepStartedAtMs: number | null;
+}
+
 export interface StreakStats {
   currentStreak: number;
   longestStreak: number;
   qualifyingDaysCount: number;
   todayQualifies: boolean;
+  todayIsHoliday: boolean;
   todayStudyMinutes: number;
   dailyThresholdMinutes: number;
   weeklyStudyHours: number;
@@ -197,6 +218,7 @@ export interface StreakStats {
     dateKey: string;
     studyMinutes: number;
     qualifies: boolean;
+    isHoliday: boolean;
   }>;
 }
 
@@ -204,6 +226,9 @@ export interface DashboardSnapshot {
   settings: AppSettings;
   countdown: ExamCountdownStats;
   activeSession: ActiveSessionState;
+  activeNonStudy: ActiveNonStudyState;
+  sleepState: SleepLogState;
+  holidays: HolidayEntry[];
   totalFocusedMs: number;
   todayFocusedMs: number;
   totalCompletedSessions: number;

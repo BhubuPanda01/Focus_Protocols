@@ -2,14 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import initSqlJs, { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js';
 import {
+  ActiveNonStudyState,
   ActiveSessionState,
   AppSettings,
   DailyCategoryUsage,
   EarnedBadge,
+  HolidayEntry,
   NonStudyCategoryKey,
   RewardItem,
   ScratchCard,
   SessionAuditEntry,
+  SleepLogState,
   StudySession,
   TimeBankTransaction,
 } from '../shared/types';
@@ -158,6 +161,27 @@ export class MissionDatabase {
         icon TEXT NOT NULL,
         earned_at_ms INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS active_non_study (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        status TEXT NOT NULL CHECK (status IN ('IDLE', 'RUNNING')),
+        category_key TEXT,
+        category_label TEXT NOT NULL DEFAULT '',
+        started_at_ms INTEGER,
+        note TEXT NOT NULL DEFAULT ''
+      );
+
+      CREATE TABLE IF NOT EXISTS sleep_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        is_sleeping INTEGER NOT NULL DEFAULT 0,
+        sleep_started_at_ms INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS holidays (
+        date_key TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
     `);
   }
 
@@ -176,6 +200,19 @@ export class MissionDatabase {
         `INSERT INTO active_session (id, status, session_id, started_at_ms, paused_at_ms, total_paused_ms, last_heartbeat_ms, suspended_at_ms, recovery_reason, note)
          VALUES (1, 'IDLE', NULL, NULL, NULL, 0, NULL, NULL, 'NONE', '')`
       );
+    }
+
+    const activeNonStudyRow = this.queryOne<{ id: number }>('SELECT id FROM active_non_study WHERE id = 1');
+    if (!activeNonStudyRow) {
+      this.db.run(
+        `INSERT INTO active_non_study (id, status, category_key, category_label, started_at_ms, note)
+         VALUES (1, 'IDLE', NULL, '', NULL, '')`
+      );
+    }
+
+    const sleepRow = this.queryOne<{ id: number }>('SELECT id FROM sleep_state WHERE id = 1');
+    if (!sleepRow) {
+      this.db.run(`INSERT INTO sleep_state (id, is_sleeping, sleep_started_at_ms) VALUES (1, 0, NULL)`);
     }
 
     const rewardCount = this.queryOne<{ cnt: number }>('SELECT COUNT(*) as cnt FROM rewards');
@@ -805,6 +842,101 @@ export class MissionDatabase {
     };
     if (inTransaction) run();
     else this.runTransaction(run);
+  }
+
+  // ---- Non-Study Break Timer, Sleep State & Holidays ----
+
+  getRawActiveNonStudy(): Omit<ActiveNonStudyState, 'elapsedMs'> {
+    const row = this.queryOne<{
+      status: 'IDLE' | 'RUNNING';
+      category_key: NonStudyCategoryKey | null;
+      category_label: string;
+      started_at_ms: number | null;
+      note: string;
+    }>('SELECT * FROM active_non_study WHERE id = 1');
+
+    if (!row) {
+      return {
+        status: 'IDLE',
+        categoryKey: null,
+        categoryLabel: '',
+        startedAtMs: null,
+        note: '',
+      };
+    }
+
+    return {
+      status: row.status,
+      categoryKey: row.category_key,
+      categoryLabel: row.category_label || '',
+      startedAtMs: row.started_at_ms,
+      note: row.note || '',
+    };
+  }
+
+  updateActiveNonStudy(state: Omit<ActiveNonStudyState, 'elapsedMs'>, persistNow = true): void {
+    const exec = () => {
+      this.db.run(
+        `UPDATE active_non_study
+         SET status = ?, category_key = ?, category_label = ?, started_at_ms = ?, note = ?
+         WHERE id = 1`,
+        [state.status, state.categoryKey, state.categoryLabel, state.startedAtMs, state.note]
+      );
+    };
+    if (persistNow) this.runTransaction(exec);
+    else exec();
+  }
+
+  getSleepState(): SleepLogState {
+    const row = this.queryOne<{ is_sleeping: number; sleep_started_at_ms: number | null }>(
+      'SELECT * FROM sleep_state WHERE id = 1'
+    );
+    if (!row) return { isSleeping: false, sleepStartedAtMs: null };
+    return {
+      isSleeping: row.is_sleeping === 1,
+      sleepStartedAtMs: row.sleep_started_at_ms,
+    };
+  }
+
+  updateSleepState(state: SleepLogState, persistNow = true): void {
+    const exec = () => {
+      this.db.run('UPDATE sleep_state SET is_sleeping = ?, sleep_started_at_ms = ? WHERE id = 1', [
+        state.isSleeping ? 1 : 0,
+        state.sleepStartedAtMs,
+      ]);
+    };
+    if (persistNow) this.runTransaction(exec);
+    else exec();
+  }
+
+  getHolidays(): HolidayEntry[] {
+    const rows = this.queryAll<{ date_key: string; reason: string; created_at_ms: number }>(
+      'SELECT * FROM holidays ORDER BY date_key DESC'
+    );
+    return rows.map((r) => ({
+      dateKey: r.date_key,
+      reason: r.reason,
+      createdAtMs: r.created_at_ms,
+    }));
+  }
+
+  upsertHoliday(entry: HolidayEntry, inTransaction = false): void {
+    const run = () => {
+      this.db.run(
+        `INSERT INTO holidays (date_key, reason, created_at_ms)
+         VALUES (?, ?, ?)
+         ON CONFLICT(date_key) DO UPDATE SET reason = excluded.reason`,
+        [entry.dateKey, entry.reason, entry.createdAtMs]
+      );
+    };
+    if (inTransaction) run();
+    else this.runTransaction(run);
+  }
+
+  deleteHoliday(dateKey: string): void {
+    this.runTransaction(() => {
+      this.db.run('DELETE FROM holidays WHERE date_key = ?', [dateKey]);
+    });
   }
 
   // ---- Backup & Export ----

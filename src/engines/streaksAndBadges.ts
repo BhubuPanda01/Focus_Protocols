@@ -150,11 +150,29 @@ function addDaysToDateKey(dateKey: string, deltaDays: number): string {
   return getLocalDateKey(dt.getTime());
 }
 
+function areAllGapDaysHolidays(
+  prevKey: string,
+  nextKey: string,
+  holidayKeys: Set<string>
+): boolean {
+  let cursor = addDaysToDateKey(prevKey, 1);
+  let safety = 0;
+  while (cursor < nextKey && safety < 1000) {
+    if (!holidayKeys.has(cursor)) {
+      return false;
+    }
+    cursor = addDaysToDateKey(cursor, 1);
+    safety++;
+  }
+  return cursor === nextKey;
+}
+
 export function computeStreakStats(
   sessions: StudySession[],
   dailyThresholdMinutes: number,
   weeklyGoalHours: number,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  holidayKeys: Set<string> = new Set()
 ): StreakStats {
   const safeThreshold = Math.max(1, dailyThresholdMinutes);
   const dailyMsMap = new Map<string, number>();
@@ -173,27 +191,36 @@ export function computeStreakStats(
     }
   }
 
-  // Compute current streak: if today qualifies, count backwards from today.
-  // If today doesn't qualify yet, count backwards from yesterday (grace while today is still ongoing).
+  // Compute current streak: walk backwards from today (or yesterday if today is ongoing/holiday).
+  // Qualifying days increment streak; holiday days preserve streak without incrementing or breaking.
   let currentStreak = 0;
-  let cursor = qualifyingKeys.has(todayKey)
-    ? todayKey
-    : qualifyingKeys.has(yesterdayKey)
-      ? yesterdayKey
-      : null;
+  let cursor: string | null =
+    qualifyingKeys.has(todayKey) || holidayKeys.has(todayKey)
+      ? todayKey
+      : qualifyingKeys.has(yesterdayKey) || holidayKeys.has(yesterdayKey)
+        ? yesterdayKey
+        : null;
 
-  while (cursor && qualifyingKeys.has(cursor)) {
-    currentStreak += 1;
-    cursor = addDaysToDateKey(cursor, -1);
+  let safety = 0;
+  while (cursor && safety < 2000) {
+    if (qualifyingKeys.has(cursor)) {
+      currentStreak += 1;
+      cursor = addDaysToDateKey(cursor, -1);
+    } else if (holidayKeys.has(cursor)) {
+      cursor = addDaysToDateKey(cursor, -1);
+    } else {
+      break;
+    }
+    safety++;
   }
 
-  // Compute longest streak across all recorded qualifying days
+  // Compute longest streak across all recorded qualifying days, bridging over holidays
   const sortedQualifying = Array.from(qualifyingKeys).sort();
   let longestStreak = 0;
   let running = 0;
   let prevKey: string | null = null;
   for (const key of sortedQualifying) {
-    if (prevKey && addDaysToDateKey(prevKey, 1) === key) {
+    if (prevKey && areAllGapDaysHolidays(prevKey, key, holidayKeys)) {
       running += 1;
     } else {
       running = 1;
@@ -205,7 +232,12 @@ export function computeStreakStats(
   }
 
   // Recent 14 days for UI discipline strip
-  const recentDays: Array<{ dateKey: string; studyMinutes: number; qualifies: boolean }> = [];
+  const recentDays: Array<{
+    dateKey: string;
+    studyMinutes: number;
+    qualifies: boolean;
+    isHoliday: boolean;
+  }> = [];
   let weeklyMs = 0;
   for (let i = 13; i >= 0; i--) {
     const k = addDaysToDateKey(todayKey, -i);
@@ -218,6 +250,7 @@ export function computeStreakStats(
       dateKey: k,
       studyMinutes,
       qualifies: studyMinutes >= safeThreshold,
+      isHoliday: holidayKeys.has(k),
     });
   }
 
@@ -228,6 +261,7 @@ export function computeStreakStats(
     longestStreak,
     qualifyingDaysCount: qualifyingKeys.size,
     todayQualifies: todayStudyMinutes >= safeThreshold,
+    todayIsHoliday: holidayKeys.has(todayKey),
     todayStudyMinutes,
     dailyThresholdMinutes: safeThreshold,
     weeklyStudyHours: Math.round((weeklyMs / 3600000) * 10) / 10,

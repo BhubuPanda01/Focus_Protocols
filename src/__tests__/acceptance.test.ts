@@ -198,4 +198,64 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
 
     dbReopened.close();
   });
+
+  it('Break Timer & Shutdown-Safe Sleep Tracker accurately log non-study usage across restarts', async () => {
+    const t0 = new Date(2026, 11, 13, 12, 0, 0).getTime();
+
+    // 1. Non-study break timer for Meals (allocated 105m)
+    controller.startNonStudyBreak('meals', 'Lunch', t0);
+    const stopRes = controller.stopNonStudyBreak(t0 + 45 * 60000);
+    expect(stopRes.loggedMinutes).toBe(45);
+    expect(stopRes.totalActualMinutesToday).toBe(45);
+
+    // 2. Shutdown-safe sleep tracker: start sleep, close DB (simulating laptop shutdown), reopen next morning
+    const bedAt = new Date(2026, 11, 13, 23, 0, 0).getTime();
+    controller.startSleep(bedAt);
+    db.close();
+
+    const dbMorning = new MissionDatabase(dbPath);
+    await dbMorning.init();
+    const ctrlMorning = new MissionController(dbMorning);
+    expect(ctrlMorning.getSleepState().isSleeping).toBe(true);
+
+    // Wake up 6 hours later (allocated 7h -> 1h unused credited)
+    const wakeAt = bedAt + 6 * 3600000;
+    const wakeRes = ctrlMorning.wakeUpAndLogSleep(true, wakeAt);
+    expect(wakeRes.sleptMinutes).toBe(360);
+    expect(wakeRes.creditResult.creditedMinutes).toBe(60);
+    expect(ctrlMorning.getSleepState().isSleeping).toBe(false);
+
+    dbMorning.close();
+  });
+
+  it('Holiday / Leave maintains study streak even when no sessions are clocked in', () => {
+    // Day 1 & Day 2: study 3h each -> streak = 2
+    const day1 = new Date(2026, 11, 13, 9, 0, 0).getTime();
+    controller.clockIn('Day 1', day1);
+    controller.clockOut(day1 + 3 * 3600000);
+
+    const day2 = new Date(2026, 11, 14, 9, 0, 0).getTime();
+    controller.clockIn('Day 2', day2);
+    controller.clockOut(day2 + 3 * 3600000);
+
+    // Day 3 (2026-12-15): Apply for Holiday — no study clocked in
+    controller.applyHolidayRange('2026-12-15', '2026-12-15', 'Family Event', day2);
+
+    // Day 4 (2026-12-16): Study 3h -> streak should be 3 (maintained across Day 3 holiday)
+    const day4 = new Date(2026, 11, 16, 9, 0, 0).getTime();
+    controller.clockIn('Day 4', day4);
+    controller.clockOut(day4 + 3 * 3600000);
+
+    const snap = controller.getDashboardSnapshot(day4 + 4 * 3600000);
+    expect(snap.streak.currentStreak).toBe(3);
+    expect(snap.streak.longestStreak).toBe(3);
+
+    // Also verify if today itself is a holiday (Day 5: 2026-12-17), streak stays 3
+    controller.applyHolidayRange('2026-12-17', '2026-12-17', 'Rest Day', day4);
+    const snapHolidayToday = controller.getDashboardSnapshot(
+      new Date(2026, 11, 17, 15, 0, 0).getTime()
+    );
+    expect(snapHolidayToday.streak.todayIsHoliday).toBe(true);
+    expect(snapHolidayToday.streak.currentStreak).toBe(3);
+  });
 });

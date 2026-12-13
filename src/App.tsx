@@ -269,7 +269,12 @@ export function App() {
           )}
 
           {activeTab === 'timebank' && (
-            <TimeBankView summary={snapshot.timeBank} onRefresh={refreshSnapshot} />
+            <TimeBankView
+              summary={snapshot.timeBank}
+              activeNonStudy={snapshot.activeNonStudy}
+              sleepState={snapshot.sleepState}
+              onRefresh={refreshSnapshot}
+            />
           )}
 
           {activeTab === 'rewards' && (
@@ -291,8 +296,10 @@ export function App() {
           {activeTab === 'badges' && (
             <BadgesView
               streak={snapshot.streak}
+              holidays={snapshot.holidays}
               totalFocusedMs={snapshot.totalFocusedMs}
               totalCompletedSessions={snapshot.totalCompletedSessions}
+              onRefresh={refreshSnapshot}
             />
           )}
 

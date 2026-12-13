@@ -12,6 +12,7 @@ import {
   validateTimeBudget,
 } from '../engines/timeBudget';
 import {
+  ActiveNonStudyState,
   ActiveSessionState,
   AppSettings,
   ClockOutResult,
@@ -19,10 +20,12 @@ import {
   DailyCategoryUsage,
   DashboardSnapshot,
   EarnedBadge,
+  HolidayEntry,
   NonStudyCategoryKey,
   RewardItem,
   ScratchCard,
   SessionAuditEntry,
+  SleepLogState,
   StudySession,
   TimeBankTransaction,
 } from '../shared/types';
@@ -33,6 +36,9 @@ const STORAGE_KEY = 'mission_23_may_2027_web_state_v1';
 interface WebStore {
   settings: AppSettings;
   activeSession: Omit<ActiveSessionState, 'elapsedMs'>;
+  activeNonStudy: Omit<ActiveNonStudyState, 'elapsedMs'>;
+  sleepState: SleepLogState;
+  holidays: HolidayEntry[];
   sessions: StudySession[];
   auditLog: SessionAuditEntry[];
   usages: DailyCategoryUsage[];
@@ -56,6 +62,18 @@ function defaultStore(): WebStore {
       recoveryReason: 'NONE',
       note: '',
     },
+    activeNonStudy: {
+      status: 'IDLE',
+      categoryKey: null,
+      categoryLabel: '',
+      startedAtMs: null,
+      note: '',
+    },
+    sleepState: {
+      isSleeping: false,
+      sleepStartedAtMs: null,
+    },
+    holidays: [],
     sessions: [],
     auditLog: [],
     usages: [],
@@ -150,11 +168,13 @@ export function createWebMissionApi(): MissionAPI {
     }
 
     const dailyStudyHours = getDailyStudyAllocationMinutes(store.settings.nonStudyCategories) / 60;
+    const holidayKeys = new Set((store.holidays || []).map((h) => h.dateKey));
     const streak = computeStreakStats(
       store.sessions,
       store.settings.dailyStreakThresholdMinutes,
       Math.round(dailyStudyHours * 7 * 10) / 10,
-      nowMs
+      nowMs,
+      holidayKeys
     );
     const existingBadgeIds = new Set(store.earnedBadges.map((b) => b.badgeId));
     const newlyEarnedBadges = evaluateNewlyEarnedBadges(
@@ -202,11 +222,13 @@ export function createWebMissionApi(): MissionAPI {
     const totalStudyHoursRemaining = Math.max(0, countdown.targetStudyHours - totalFocusedHours);
 
     const dailyStudyHours = getDailyStudyAllocationMinutes(store.settings.nonStudyCategories) / 60;
+    const holidayKeys = new Set((store.holidays || []).map((h) => h.dateKey));
     const streak = computeStreakStats(
       store.sessions,
       store.settings.dailyStreakThresholdMinutes,
       Math.round(dailyStudyHours * 7 * 10) / 10,
-      nowMs
+      nowMs,
+      holidayKeys
     );
 
     const todayUsages = store.usages.filter((u) => u.dateKey === todayKey);
@@ -228,11 +250,21 @@ export function createWebMissionApi(): MissionAPI {
     );
 
     const unscratchedCardsCount = store.scratchCards.filter((c) => !c.scratchedAtMs).length;
+    const activeNonStudy: ActiveNonStudyState = {
+      ...store.activeNonStudy,
+      elapsedMs:
+        store.activeNonStudy.status === 'RUNNING' && store.activeNonStudy.startedAtMs !== null
+          ? Math.max(0, nowMs - store.activeNonStudy.startedAtMs)
+          : 0,
+    };
 
     return {
       settings: store.settings,
       countdown,
       activeSession,
+      activeNonStudy,
+      sleepState: store.sleepState,
+      holidays: store.holidays || [],
       totalFocusedMs,
       todayFocusedMs,
       totalCompletedSessions: store.sessions.length,
@@ -529,6 +561,136 @@ export function createWebMissionApi(): MissionAPI {
     },
 
     getEarnedBadges: async () => loadStore().earnedBadges,
+
+    startNonStudyBreak: async (categoryKey, note = '') => {
+      const store = loadStore();
+      if (store.activeNonStudy.status === 'RUNNING') {
+        throw new Error('A non-study break timer is already running.');
+      }
+      const cat = store.settings.nonStudyCategories.find((c) => c.key === categoryKey);
+      if (!cat) throw new Error('Unknown category.');
+      const nowMs = Date.now();
+      store.activeNonStudy = {
+        status: 'RUNNING',
+        categoryKey,
+        categoryLabel: cat.label,
+        startedAtMs: nowMs,
+        note: note.trim(),
+      };
+      saveStore(store);
+      notify();
+      return { ...store.activeNonStudy, elapsedMs: 0 };
+    },
+
+    stopNonStudyBreak: async () => {
+      const store = loadStore();
+      if (
+        store.activeNonStudy.status !== 'RUNNING' ||
+        !store.activeNonStudy.categoryKey ||
+        store.activeNonStudy.startedAtMs === null
+      ) {
+        throw new Error('No active break timer.');
+      }
+      const nowMs = Date.now();
+      const loggedMinutes = Math.max(1, Math.round((nowMs - store.activeNonStudy.startedAtMs) / 60000));
+      const dateKey = getLocalDateKey(nowMs);
+      const categoryKey = store.activeNonStudy.categoryKey;
+      const categoryLabel = store.activeNonStudy.categoryLabel;
+      const existing = store.usages.find(
+        (u) => u.dateKey === dateKey && u.categoryKey === categoryKey
+      );
+      const totalActualMinutesToday = (existing?.actualMinutes ?? 0) + loggedMinutes;
+      if (existing) {
+        existing.actualMinutes = totalActualMinutesToday;
+      } else {
+        store.usages.push({
+          dateKey,
+          categoryKey,
+          actualMinutes: totalActualMinutesToday,
+          creditedToBankMinutes: 0,
+        });
+      }
+      store.activeNonStudy = defaultStore().activeNonStudy;
+      saveStore(store);
+      notify();
+      return { categoryKey, categoryLabel, loggedMinutes, totalActualMinutesToday };
+    },
+
+    startSleep: async () => {
+      const store = loadStore();
+      store.sleepState = { isSleeping: true, sleepStartedAtMs: Date.now() };
+      saveStore(store);
+      notify();
+      return store.sleepState;
+    },
+
+    wakeUpAndLogSleep: async (creditUnused = true) => {
+      const store = loadStore();
+      if (!store.sleepState.isSleeping || store.sleepState.sleepStartedAtMs === null) {
+        throw new Error('No active sleep session.');
+      }
+      const nowMs = Date.now();
+      const sleptMinutes = Math.min(
+        1440,
+        Math.max(1, Math.round((nowMs - store.sleepState.sleepStartedAtMs) / 60000))
+      );
+      store.sleepState = { isSleeping: false, sleepStartedAtMs: null };
+      saveStore(store);
+      let creditResult: CreditUnusedResult = {
+        creditedMinutes: 0,
+        newBalanceMinutes:
+          store.transactions.length > 0 ? store.transactions[0].balanceAfterMinutes : 0,
+      };
+      if (creditUnused) {
+        const api = createWebMissionApi();
+        creditResult = await api.logNonStudyUnused('sleep', sleptMinutes, 'Sleep Tracker');
+      } else {
+        notify();
+      }
+      return { sleptMinutes, creditResult };
+    },
+
+    cancelSleep: async () => {
+      const store = loadStore();
+      store.sleepState = { isSleeping: false, sleepStartedAtMs: null };
+      saveStore(store);
+      notify();
+      return store.sleepState;
+    },
+
+    applyHolidayRange: async (startDateKey, endDateKey, reason) => {
+      if (!startDateKey || !endDateKey || endDateKey < startDateKey) {
+        throw new Error('Invalid holiday date range.');
+      }
+      const store = loadStore();
+      const [sy, sm, sd] = startDateKey.split('-').map(Number);
+      const [ey, em, ed] = endDateKey.split('-').map(Number);
+      const diffDays =
+        Math.round(
+          (new Date(ey, (em || 1) - 1, ed || 1).getTime() -
+            new Date(sy, (sm || 1) - 1, sd || 1).getTime()) /
+            86400000
+        ) + 1;
+      const nowMs = Date.now();
+      const cleanReason = reason.trim() || 'Planned Holiday / Leave';
+      const created: HolidayEntry[] = [];
+      for (let i = 0; i < Math.min(60, diffDays); i++) {
+        const key = getLocalDateKey(new Date(sy, (sm || 1) - 1, (sd || 1) + i).getTime());
+        const entry: HolidayEntry = { dateKey: key, reason: cleanReason, createdAtMs: nowMs };
+        store.holidays = [entry, ...(store.holidays || []).filter((h) => h.dateKey !== key)];
+        created.push(entry);
+      }
+      saveStore(store);
+      notify();
+      return created;
+    },
+
+    removeHoliday: async (dateKey) => {
+      const store = loadStore();
+      store.holidays = (store.holidays || []).filter((h) => h.dateKey !== dateKey);
+      saveStore(store);
+      notify();
+    },
 
     exportBackup: async () => {
       const data = JSON.stringify(loadStore(), null, 2);

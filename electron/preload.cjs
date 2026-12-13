@@ -40,6 +40,19 @@ contextBridge.exposeInMainWorld('missionAPI', {
 
   getEarnedBadges: () => ipcRenderer.invoke('mission:getEarnedBadges'),
 
+  startNonStudyBreak: (categoryKey, note) =>
+    ipcRenderer.invoke('mission:startNonStudyBreak', categoryKey, note),
+  stopNonStudyBreak: () => ipcRenderer.invoke('mission:stopNonStudyBreak'),
+
+  startSleep: () => ipcRenderer.invoke('mission:startSleep'),
+  wakeUpAndLogSleep: (creditUnused) =>
+    ipcRenderer.invoke('mission:wakeUpAndLogSleep', creditUnused),
+  cancelSleep: () => ipcRenderer.invoke('mission:cancelSleep'),
+
+  applyHolidayRange: (startDateKey, endDateKey, reason) =>
+    ipcRenderer.invoke('mission:applyHolidayRange', startDateKey, endDateKey, reason),
+  removeHoliday: (dateKey) => ipcRenderer.invoke('mission:removeHoliday', dateKey),
+
   exportBackup: () => ipcRenderer.invoke('mission:exportBackup'),
   importBackup: () => ipcRenderer.invoke('mission:importBackup'),
   exportHistoryCsv: () => ipcRenderer.invoke('mission:exportHistoryCsv'),

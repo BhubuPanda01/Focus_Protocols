@@ -1,14 +1,17 @@
 import {
+  ActiveNonStudyState,
   ActiveSessionState,
   AppSettings,
   ClockOutResult,
   CreditUnusedResult,
   DashboardSnapshot,
   EarnedBadge,
+  HolidayEntry,
   NonStudyCategoryKey,
   RewardItem,
   ScratchCard,
   SessionAuditEntry,
+  SleepLogState,
   StudySession,
   TimeBankTransaction,
 } from '../shared/types';
@@ -255,12 +258,14 @@ export class MissionController {
 
     // 2. Streaks & Badges
     const sessions = this.db.getAllStudySessions();
+    const holidayKeys = new Set(this.db.getHolidays().map((h) => h.dateKey));
     const dailyStudyHours = getDailyStudyAllocationMinutes(settings.nonStudyCategories) / 60;
     const streak = computeStreakStats(
       sessions,
       settings.dailyStreakThresholdMinutes,
       Math.round(dailyStudyHours * 7 * 10) / 10,
-      nowMs
+      nowMs,
+      holidayKeys
     );
     const existingBadges = this.db.getEarnedBadges();
     const existingBadgeIds = new Set(existingBadges.map((b) => b.badgeId));
@@ -460,6 +465,205 @@ export class MissionController {
     return this.db.getEarnedBadges();
   }
 
+  // ---- Non-Study Break Timer ----
+
+  getActiveNonStudy(nowMs: number = Date.now()): ActiveNonStudyState {
+    const raw = this.db.getRawActiveNonStudy();
+    const elapsedMs =
+      raw.status === 'RUNNING' && raw.startedAtMs !== null
+        ? Math.max(0, nowMs - raw.startedAtMs)
+        : 0;
+    return { ...raw, elapsedMs };
+  }
+
+  startNonStudyBreak(
+    categoryKey: NonStudyCategoryKey,
+    note = '',
+    nowMs: number = Date.now()
+  ): ActiveNonStudyState {
+    const current = this.db.getRawActiveNonStudy();
+    if (current.status === 'RUNNING') {
+      throw new Error(`Already timing "${current.categoryLabel}". Stop it before starting another.`);
+    }
+    const settings = this.db.getSettings();
+    const cat = settings.nonStudyCategories.find((c) => c.key === categoryKey);
+    if (!cat) {
+      throw new Error('Unknown non-study category.');
+    }
+
+    this.db.updateActiveNonStudy(
+      {
+        status: 'RUNNING',
+        categoryKey,
+        categoryLabel: cat.label,
+        startedAtMs: nowMs,
+        note: note.trim(),
+      },
+      true
+    );
+    return this.getActiveNonStudy(nowMs);
+  }
+
+  stopNonStudyBreak(nowMs: number = Date.now()): {
+    categoryKey: NonStudyCategoryKey;
+    categoryLabel: string;
+    loggedMinutes: number;
+    totalActualMinutesToday: number;
+  } {
+    const current = this.db.getRawActiveNonStudy();
+    if (current.status !== 'RUNNING' || !current.categoryKey || current.startedAtMs === null) {
+      throw new Error('No active non-study break timer.');
+    }
+
+    const loggedMinutes = Math.max(1, Math.round((nowMs - current.startedAtMs) / 60000));
+    const dateKey = getLocalDateKey(nowMs);
+    const categoryKey = current.categoryKey;
+    const categoryLabel = current.categoryLabel;
+
+    return this.db.runTransaction(() => {
+      const usages = this.db.getDailyCategoryUsages(dateKey);
+      const existing = usages.find((u) => u.categoryKey === categoryKey);
+      const totalActualMinutesToday = (existing?.actualMinutes ?? 0) + loggedMinutes;
+
+      this.db.upsertDailyCategoryUsage(
+        {
+          dateKey,
+          categoryKey,
+          actualMinutes: totalActualMinutesToday,
+          creditedToBankMinutes: existing?.creditedToBankMinutes ?? 0,
+        },
+        true
+      );
+
+      this.db.updateActiveNonStudy(
+        {
+          status: 'IDLE',
+          categoryKey: null,
+          categoryLabel: '',
+          startedAtMs: null,
+          note: '',
+        },
+        false
+      );
+
+      return {
+        categoryKey,
+        categoryLabel,
+        loggedMinutes,
+        totalActualMinutesToday,
+      };
+    });
+  }
+
+  // ---- Shutdown-Safe Sleep Tracker ----
+
+  getSleepState(): SleepLogState {
+    return this.db.getSleepState();
+  }
+
+  startSleep(nowMs: number = Date.now()): SleepLogState {
+    const state: SleepLogState = {
+      isSleeping: true,
+      sleepStartedAtMs: nowMs,
+    };
+    this.db.updateSleepState(state, true);
+    return state;
+  }
+
+  cancelSleep(): SleepLogState {
+    const state: SleepLogState = { isSleeping: false, sleepStartedAtMs: null };
+    this.db.updateSleepState(state, true);
+    return state;
+  }
+
+  wakeUpAndLogSleep(
+    creditUnused = true,
+    nowMs: number = Date.now()
+  ): { sleptMinutes: number; creditResult: CreditUnusedResult } {
+    const current = this.db.getSleepState();
+    if (!current.isSleeping || current.sleepStartedAtMs === null) {
+      throw new Error('No active sleep session recorded.');
+    }
+
+    const sleptMinutes = Math.min(1440, Math.max(1, Math.round((nowMs - current.sleepStartedAtMs) / 60000)));
+    this.db.updateSleepState({ isSleeping: false, sleepStartedAtMs: null }, true);
+
+    if (creditUnused) {
+      const creditResult = this.logAndCreditNonStudyUnused(
+        'sleep',
+        sleptMinutes,
+        'Logged via Sleep Tracker (shutdown-safe)',
+        nowMs
+      );
+      return { sleptMinutes, creditResult };
+    }
+
+    const dateKey = getLocalDateKey(nowMs);
+    const existing = this.db.getDailyCategoryUsages(dateKey).find((u) => u.categoryKey === 'sleep');
+    this.db.upsertDailyCategoryUsage({
+      dateKey,
+      categoryKey: 'sleep',
+      actualMinutes: sleptMinutes,
+      creditedToBankMinutes: existing?.creditedToBankMinutes ?? 0,
+    });
+
+    return {
+      sleptMinutes,
+      creditResult: {
+        creditedMinutes: 0,
+        newBalanceMinutes: this.db.getTimeBankBalanceMinutes(),
+      },
+    };
+  }
+
+  // ---- Holiday / Leave System ----
+
+  getHolidays(): HolidayEntry[] {
+    return this.db.getHolidays();
+  }
+
+  applyHolidayRange(
+    startDateKey: string,
+    endDateKey: string,
+    reason: string,
+    nowMs: number = Date.now()
+  ): HolidayEntry[] {
+    if (!startDateKey || !endDateKey) {
+      throw new Error('Start and end dates are required.');
+    }
+    if (endDateKey < startDateKey) {
+      throw new Error('End date cannot be earlier than start date.');
+    }
+
+    const [sy, sm, sd] = startDateKey.split('-').map(Number);
+    const [ey, em, ed] = endDateKey.split('-').map(Number);
+    const startDt = new Date(sy, (sm || 1) - 1, sd || 1);
+    const endDt = new Date(ey, (em || 1) - 1, ed || 1);
+    const diffDays = Math.round((endDt.getTime() - startDt.getTime()) / 86400000) + 1;
+    if (diffDays > 60) {
+      throw new Error('Cannot apply for more than 60 consecutive holiday days at once.');
+    }
+
+    const cleanReason = reason.trim() || 'Planned Holiday / Leave';
+    const created: HolidayEntry[] = [];
+
+    this.db.runTransaction(() => {
+      for (let i = 0; i < diffDays; i++) {
+        const dt = new Date(sy, (sm || 1) - 1, (sd || 1) + i);
+        const key = getLocalDateKey(dt.getTime());
+        const entry: HolidayEntry = { dateKey: key, reason: cleanReason, createdAtMs: nowMs };
+        this.db.upsertHoliday(entry, true);
+        created.push(entry);
+      }
+    });
+
+    return created;
+  }
+
+  removeHoliday(dateKey: string): void {
+    this.db.deleteHoliday(dateKey);
+  }
+
   // ---- Dashboard Snapshot ----
 
   getDashboardSnapshot(nowMs: number = Date.now()): DashboardSnapshot {
@@ -493,12 +697,15 @@ export class MissionController {
     const totalStudyHoursRemaining = Math.max(0, countdown.targetStudyHours - totalFocusedHours);
 
     const sessions = this.db.getAllStudySessions();
+    const holidays = this.db.getHolidays();
+    const holidayKeys = new Set(holidays.map((h) => h.dateKey));
     const dailyStudyHours = getDailyStudyAllocationMinutes(settings.nonStudyCategories) / 60;
     const streak = computeStreakStats(
       sessions,
       settings.dailyStreakThresholdMinutes,
       Math.round(dailyStudyHours * 7 * 10) / 10,
-      nowMs
+      nowMs,
+      holidayKeys
     );
 
     const usages = this.db.getDailyCategoryUsages(todayKey);
@@ -523,6 +730,9 @@ export class MissionController {
       settings,
       countdown,
       activeSession,
+      activeNonStudy: this.getActiveNonStudy(nowMs),
+      sleepState: this.getSleepState(),
+      holidays,
       totalFocusedMs,
       todayFocusedMs,
       totalCompletedSessions: sessions.length,

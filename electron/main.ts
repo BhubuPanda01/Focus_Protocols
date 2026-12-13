@@ -365,6 +365,53 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('mission:getEarnedBadges', () => controller.getEarnedBadges());
 
+  ipcMain.handle(
+    'mission:startNonStudyBreak',
+    (_e, categoryKey: NonStudyCategoryKey, note: string) => {
+      const res = controller.startNonStudyBreak(categoryKey, note || '');
+      broadcastState();
+      return res;
+    }
+  );
+
+  ipcMain.handle('mission:stopNonStudyBreak', () => {
+    const res = controller.stopNonStudyBreak();
+    broadcastState();
+    return res;
+  });
+
+  ipcMain.handle('mission:startSleep', () => {
+    const res = controller.startSleep();
+    broadcastState();
+    return res;
+  });
+
+  ipcMain.handle('mission:wakeUpAndLogSleep', (_e, creditUnused: boolean) => {
+    const res = controller.wakeUpAndLogSleep(creditUnused);
+    broadcastState();
+    return res;
+  });
+
+  ipcMain.handle('mission:cancelSleep', () => {
+    const res = controller.cancelSleep();
+    broadcastState();
+    return res;
+  });
+
+  ipcMain.handle(
+    'mission:applyHolidayRange',
+    (_e, startDateKey: string, endDateKey: string, reason: string) => {
+      const res = controller.applyHolidayRange(startDateKey, endDateKey, reason);
+      broadcastState();
+      return res;
+    }
+  );
+
+  ipcMain.handle('mission:removeHoliday', (_e, dateKey: string) => {
+    controller.removeHoliday(dateKey);
+    broadcastState();
+  });
+
   ipcMain.handle('mission:exportBackup', async () => {
     if (!mainWindow) return { canceled: true };
     const result = await dialog.showSaveDialog(mainWindow, {

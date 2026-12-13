@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  CalendarOff,
   Flame,
   Gift,
+  Moon,
   Pause,
   Play,
   Square,
@@ -65,6 +67,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Sleep Wake-Up Prompt */}
+      {snapshot.sleepState.isSleeping && snapshot.sleepState.sleepStartedAtMs && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#9D8DF1]/15 border border-[#9D8DF1]/35 rounded-xl px-4 py-3 text-xs">
+          <div className="flex items-center gap-2.5 text-white">
+            <Moon className="w-4 h-4 text-[#9D8DF1] shrink-0" />
+            <span>
+              You went to sleep at{' '}
+              <span className="font-mono font-semibold">
+                {formatLocalTime(snapshot.sleepState.sleepStartedAtMs)}
+              </span>
+              . Open Time Bank to log your sleep &amp; credit any unused hours.
+            </span>
+          </div>
+          <button
+            onClick={() => onNavigate('timebank')}
+            className="px-3.5 py-1.5 rounded-lg bg-[#9D8DF1] text-[#0B0D12] font-semibold shrink-0"
+          >
+            Log Wake-Up in Time Bank
+          </button>
+        </div>
+      )}
+
       {/* Crash / System Sleep Recovery Banner */}
       {activeSession.recoveryReason !== 'NONE' && (
         <div className="flex items-center justify-between gap-4 bg-[#FBBF24]/10 border border-[#FBBF24]/30 rounded-xl px-4 py-3 text-sm">
@@ -295,7 +319,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {formatHoursMinutesFromMs(snapshot.todayFocusedMs)}
           </div>
           <div className="text-xs text-[#8A94A6]">
-            {streak.todayQualifies ? (
+            {streak.todayIsHoliday ? (
+              <span className="inline-flex items-center gap-1 text-[#34D399]">
+                <CalendarOff className="w-3.5 h-3.5" />
+                Planned Holiday · Streak Protected
+              </span>
+            ) : streak.todayQualifies ? (
               <span className="text-[#34D399]">
                 Qualifying day complete ({streak.dailyThresholdMinutes}m+ threshold met)
               </span>
