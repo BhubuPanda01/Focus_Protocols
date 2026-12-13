@@ -1,19 +1,16 @@
 import {
-  ActiveNonStudyState,
   ActiveSessionState,
   AppSettings,
+  BreakLogEntry,
+  BreakSegment,
   ClockOutResult,
-  CreditUnusedResult,
   DashboardSnapshot,
   EarnedBadge,
   HolidayEntry,
-  NonStudyCategoryKey,
   RewardItem,
   ScratchCard,
   SessionAuditEntry,
-  SleepLogState,
   StudySession,
-  TimeBankTransaction,
 } from '../shared/types';
 
 export interface MissionAPI {
@@ -27,13 +24,12 @@ export interface MissionAPI {
 
   saveSettings: (settings: AppSettings) => Promise<AppSettings>;
 
-  logNonStudyUnused: (
-    categoryKey: NonStudyCategoryKey,
-    actualMinutes: number,
-    note?: string
-  ) => Promise<CreditUnusedResult>;
-  transferToStudy: (minutes: number, note?: string) => Promise<TimeBankTransaction>;
-  getTimeBankTransactions: (limit?: number) => Promise<TimeBankTransaction[]>;
+  saveBreakLog: (
+    fromMs: number,
+    toMs: number,
+    segments: BreakSegment[]
+  ) => Promise<BreakLogEntry>;
+  getBreakLogs: (limit?: number) => Promise<BreakLogEntry[]>;
 
   getSessions: () => Promise<StudySession[]>;
   correctSession: (
@@ -54,23 +50,6 @@ export interface MissionAPI {
   redeemCard: (cardId: string) => Promise<ScratchCard | null>;
 
   getEarnedBadges: () => Promise<EarnedBadge[]>;
-
-  startNonStudyBreak: (
-    categoryKey: NonStudyCategoryKey,
-    note?: string
-  ) => Promise<ActiveNonStudyState>;
-  stopNonStudyBreak: () => Promise<{
-    categoryKey: NonStudyCategoryKey;
-    categoryLabel: string;
-    loggedMinutes: number;
-    totalActualMinutesToday: number;
-  }>;
-
-  startSleep: () => Promise<SleepLogState>;
-  wakeUpAndLogSleep: (
-    creditUnused?: boolean
-  ) => Promise<{ sleptMinutes: number; creditResult: CreditUnusedResult }>;
-  cancelSleep: () => Promise<SleepLogState>;
 
   applyHolidayRange: (
     startDateKey: string,

@@ -1,49 +1,36 @@
 import {
   computeExamCountdown,
   DEFAULT_SETTINGS,
-  getDailyStudyAllocationMinutes,
   getLocalDateKey,
 } from '../engines/countdown';
 import { computeEarnedMilestonesCount, DEFAULT_REWARDS, selectNextReward } from '../engines/rewards';
 import { computeStreakStats, evaluateNewlyEarnedBadges } from '../engines/streaksAndBadges';
 import {
-  buildDailyTimeBudgetSummary,
-  computeCreditableMinutes,
-  validateTimeBudget,
-} from '../engines/timeBudget';
-import {
-  ActiveNonStudyState,
   ActiveSessionState,
   AppSettings,
+  BreakLogEntry,
+  BreakSegment,
   ClockOutResult,
-  CreditUnusedResult,
-  DailyCategoryUsage,
   DashboardSnapshot,
   EarnedBadge,
   HolidayEntry,
-  NonStudyCategoryKey,
   RewardItem,
   ScratchCard,
   SessionAuditEntry,
-  SleepLogState,
   StudyGapSuggestion,
   StudySession,
-  TimeBankTransaction,
 } from '../shared/types';
 import { MissionAPI } from '../types/electron';
 
-const STORAGE_KEY = 'mission_23_may_2027_web_state_v1';
+const STORAGE_KEY = 'mission_23_may_2027_web_state_v2';
 
 interface WebStore {
   settings: AppSettings;
   activeSession: Omit<ActiveSessionState, 'elapsedMs'>;
-  activeNonStudy: Omit<ActiveNonStudyState, 'elapsedMs'>;
-  sleepState: SleepLogState;
   holidays: HolidayEntry[];
+  breakLogs: BreakLogEntry[];
   sessions: StudySession[];
   auditLog: SessionAuditEntry[];
-  usages: DailyCategoryUsage[];
-  transactions: TimeBankTransaction[];
   rewards: RewardItem[];
   scratchCards: ScratchCard[];
   earnedBadges: EarnedBadge[];
@@ -63,22 +50,10 @@ function defaultStore(): WebStore {
       recoveryReason: 'NONE',
       note: '',
     },
-    activeNonStudy: {
-      status: 'IDLE',
-      categoryKey: null,
-      categoryLabel: '',
-      startedAtMs: null,
-      note: '',
-    },
-    sleepState: {
-      isSleeping: false,
-      sleepStartedAtMs: null,
-    },
     holidays: [],
+    breakLogs: [],
     sessions: [],
     auditLog: [],
-    usages: [],
-    transactions: [],
     rewards: DEFAULT_REWARDS.map((r) => ({ ...r })),
     scratchCards: [],
     earnedBadges: [],
@@ -168,7 +143,7 @@ export function createWebMissionApi(): MissionAPI {
       }
     }
 
-    const dailyStudyHours = getDailyStudyAllocationMinutes(store.settings.nonStudyCategories) / 60;
+    const dailyStudyHours = Math.max(1, Math.min(24, store.settings.dailyStudyTargetHours || 13));
     const holidayKeys = new Set((store.holidays || []).map((h) => h.dateKey));
     const streak = computeStreakStats(
       store.sessions,
@@ -222,7 +197,7 @@ export function createWebMissionApi(): MissionAPI {
     );
     const totalStudyHoursRemaining = Math.max(0, countdown.targetStudyHours - totalFocusedHours);
 
-    const dailyStudyHours = getDailyStudyAllocationMinutes(store.settings.nonStudyCategories) / 60;
+    const dailyStudyHours = Math.max(1, Math.min(24, store.settings.dailyStudyTargetHours || 13));
     const holidayKeys = new Set((store.holidays || []).map((h) => h.dateKey));
     const streak = computeStreakStats(
       store.sessions,
@@ -232,53 +207,30 @@ export function createWebMissionApi(): MissionAPI {
       holidayKeys
     );
 
-    const todayUsages = store.usages.filter((u) => u.dateKey === todayKey);
-    const bankBalance = store.transactions.length > 0 ? store.transactions[0].balanceAfterMinutes : 0;
-    const todayTransferred = store.transactions
-      .filter((t) => t.dateKey === todayKey && t.type === 'TRANSFER_TO_STUDY')
-      .reduce((s, t) => s + t.minutes, 0);
-    const totalAdditional = store.transactions
-      .filter((t) => t.type === 'TRANSFER_TO_STUDY')
-      .reduce((s, t) => s + t.minutes, 0);
-
-    const timeBank = buildDailyTimeBudgetSummary(
-      todayKey,
-      store.settings.nonStudyCategories,
-      todayUsages,
-      bankBalance,
-      todayTransferred,
-      totalAdditional
-    );
-
-    const unscratchedCardsCount = store.scratchCards.filter((c) => !c.scratchedAtMs).length;
-    const activeNonStudy: ActiveNonStudyState = {
-      ...store.activeNonStudy,
-      elapsedMs:
-        store.activeNonStudy.status === 'RUNNING' && store.activeNonStudy.startedAtMs !== null
-          ? Math.max(0, nowMs - store.activeNonStudy.startedAtMs)
-          : 0,
-    };
-
     let recentGap: StudyGapSuggestion | null = null;
-    const todaySessions = store.sessions.filter((s) => s.dateKey === todayKey);
-    if (todaySessions.length > 0) {
-      const latestCompleted = todaySessions[0];
+    if (store.sessions.length > 0) {
+      const latestCompleted = store.sessions[0];
       const gapEndMs =
         activeSession.status !== 'IDLE' && activeSession.startedAtMs !== null
           ? activeSession.startedAtMs
           : nowMs;
-      const gapMin = Math.floor((gapEndMs - latestCompleted.endedAtMs) / 60000);
-      if (gapMin >= 1 && gapMin <= 720) {
-        recentGap = { gapMinutes: gapMin, fromMs: latestCompleted.endedAtMs, toMs: gapEndMs };
+      const gapSeconds = Math.floor((gapEndMs - latestCompleted.endedAtMs) / 1000);
+      if (gapSeconds >= 1 && gapSeconds <= 12 * 3600) {
+        recentGap = {
+          gapSeconds,
+          gapMinutes: Math.max(1, Math.round(gapSeconds / 60)),
+          fromMs: latestCompleted.endedAtMs,
+          toMs: gapEndMs,
+        };
       }
     }
+
+    const unscratchedCardsCount = store.scratchCards.filter((c) => !c.scratchedAtMs).length;
 
     return {
       settings: store.settings,
       countdown,
       activeSession,
-      activeNonStudy,
-      sleepState: store.sleepState,
       holidays: store.holidays || [],
       recentGap,
       totalFocusedMs,
@@ -292,7 +244,6 @@ export function createWebMissionApi(): MissionAPI {
       overallProgressPercent,
       totalStudyHoursRemaining,
       streak,
-      timeBank,
       unscratchedCardsCount,
       latestReward: store.scratchCards[0] ?? null,
       recentBadges: store.earnedBadges.slice(0, 4),
@@ -412,94 +363,37 @@ export function createWebMissionApi(): MissionAPI {
     },
 
     saveSettings: async (settings: AppSettings) => {
-      const v = validateTimeBudget(settings.nonStudyCategories);
-      if (!v.valid) throw new Error(v.error || 'Invalid 24-hour budget.');
       const store = loadStore();
-      store.settings = settings;
-      saveStore(store);
-      notify();
-      return settings;
-    },
-
-    logNonStudyUnused: async (
-      categoryKey: NonStudyCategoryKey,
-      actualMinutes: number,
-      note = ''
-    ): Promise<CreditUnusedResult> => {
-      const store = loadStore();
-      const cat = store.settings.nonStudyCategories.find((c) => c.key === categoryKey);
-      if (!cat) throw new Error('Unknown category.');
-      const nowMs = Date.now();
-      const dateKey = getLocalDateKey(nowMs);
-      const existing = store.usages.find(
-        (u) => u.dateKey === dateKey && u.categoryKey === categoryKey
-      );
-      const alreadyCredited = existing?.creditedToBankMinutes ?? 0;
-      const res = computeCreditableMinutes(cat, actualMinutes, alreadyCredited);
-      if (!res.valid) throw new Error(res.error || 'Invalid usage.');
-
-      if (existing) {
-        existing.actualMinutes = Math.round(actualMinutes);
-        existing.creditedToBankMinutes = alreadyCredited + res.creditableMinutes;
-      } else {
-        store.usages.push({
-          dateKey,
-          categoryKey,
-          actualMinutes: Math.round(actualMinutes),
-          creditedToBankMinutes: res.creditableMinutes,
-        });
-      }
-
-      let balance = store.transactions.length > 0 ? store.transactions[0].balanceAfterMinutes : 0;
-      if (res.creditableMinutes > 0) {
-        balance += res.creditableMinutes;
-        store.transactions.unshift({
-          id: `tb-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
-          dateKey,
-          type: 'CREDIT_FROM_NON_STUDY',
-          categoryKey,
-          categoryLabel: cat.label,
-          minutes: res.creditableMinutes,
-          balanceAfterMinutes: balance,
-          note: note.trim() || `Unused ${cat.label} time credited`,
-          createdAtMs: nowMs,
-        });
-      }
-      saveStore(store);
-      notify();
-      return {
-        creditedMinutes: res.creditableMinutes,
-        newBalanceMinutes: balance,
-        healthWarning: res.healthWarning,
+      store.settings = {
+        ...settings,
+        dailyStudyTargetHours: Math.max(1, Math.min(24, Number(settings.dailyStudyTargetHours) || 13)),
       };
+      saveStore(store);
+      notify();
+      return store.settings;
     },
 
-    transferToStudy: async (minutes: number, note = '') => {
-      const safeMin = Math.round(minutes);
-      if (safeMin <= 0) throw new Error('Transfer duration must be greater than 0.');
+    saveBreakLog: async (fromMs: number, toMs: number, segments: BreakSegment[]) => {
+      const clean = segments.filter((s) => s.minutes > 0);
+      if (clean.length === 0) throw new Error('Add at least one break segment.');
       const store = loadStore();
-      const balance = store.transactions.length > 0 ? store.transactions[0].balanceAfterMinutes : 0;
-      if (safeMin > balance) throw new Error('Insufficient Flexible Time Bank balance.');
       const nowMs = Date.now();
-      const dateKey = getLocalDateKey(nowMs);
-      const tx: TimeBankTransaction = {
-        id: `tb-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
-        dateKey,
-        type: 'TRANSFER_TO_STUDY',
-        categoryKey: null,
-        categoryLabel: 'Study Allocation',
-        minutes: safeMin,
-        balanceAfterMinutes: balance - safeMin,
-        note: note.trim() || 'Transferred from Flexible Time Bank to Study Allocation',
+      const entry: BreakLogEntry = {
+        id: `brk-${nowMs}`,
+        dateKey: getLocalDateKey(toMs),
+        fromMs,
+        toMs,
+        totalGapSeconds: Math.max(1, Math.round((toMs - fromMs) / 1000)),
+        segments: clean,
         createdAtMs: nowMs,
       };
-      store.transactions.unshift(tx);
+      store.breakLogs = [entry, ...(store.breakLogs || [])];
       saveStore(store);
       notify();
-      return tx;
+      return entry;
     },
 
-    getTimeBankTransactions: async (limit = 100) => loadStore().transactions.slice(0, limit),
+    getBreakLogs: async (limit = 200) => (loadStore().breakLogs || []).slice(0, limit),
 
     getSessions: async () => loadStore().sessions,
 
@@ -577,102 +471,6 @@ export function createWebMissionApi(): MissionAPI {
     },
 
     getEarnedBadges: async () => loadStore().earnedBadges,
-
-    startNonStudyBreak: async (categoryKey, note = '') => {
-      const store = loadStore();
-      if (store.activeNonStudy.status === 'RUNNING') {
-        throw new Error('A non-study break timer is already running.');
-      }
-      const cat = store.settings.nonStudyCategories.find((c) => c.key === categoryKey);
-      if (!cat) throw new Error('Unknown category.');
-      const nowMs = Date.now();
-      store.activeNonStudy = {
-        status: 'RUNNING',
-        categoryKey,
-        categoryLabel: cat.label,
-        startedAtMs: nowMs,
-        note: note.trim(),
-      };
-      saveStore(store);
-      notify();
-      return { ...store.activeNonStudy, elapsedMs: 0 };
-    },
-
-    stopNonStudyBreak: async () => {
-      const store = loadStore();
-      if (
-        store.activeNonStudy.status !== 'RUNNING' ||
-        !store.activeNonStudy.categoryKey ||
-        store.activeNonStudy.startedAtMs === null
-      ) {
-        throw new Error('No active break timer.');
-      }
-      const nowMs = Date.now();
-      const loggedMinutes = Math.max(1, Math.round((nowMs - store.activeNonStudy.startedAtMs) / 60000));
-      const dateKey = getLocalDateKey(nowMs);
-      const categoryKey = store.activeNonStudy.categoryKey;
-      const categoryLabel = store.activeNonStudy.categoryLabel;
-      const existing = store.usages.find(
-        (u) => u.dateKey === dateKey && u.categoryKey === categoryKey
-      );
-      const totalActualMinutesToday = (existing?.actualMinutes ?? 0) + loggedMinutes;
-      if (existing) {
-        existing.actualMinutes = totalActualMinutesToday;
-      } else {
-        store.usages.push({
-          dateKey,
-          categoryKey,
-          actualMinutes: totalActualMinutesToday,
-          creditedToBankMinutes: 0,
-        });
-      }
-      store.activeNonStudy = defaultStore().activeNonStudy;
-      saveStore(store);
-      notify();
-      return { categoryKey, categoryLabel, loggedMinutes, totalActualMinutesToday };
-    },
-
-    startSleep: async () => {
-      const store = loadStore();
-      store.sleepState = { isSleeping: true, sleepStartedAtMs: Date.now() };
-      saveStore(store);
-      notify();
-      return store.sleepState;
-    },
-
-    wakeUpAndLogSleep: async (creditUnused = true) => {
-      const store = loadStore();
-      if (!store.sleepState.isSleeping || store.sleepState.sleepStartedAtMs === null) {
-        throw new Error('No active sleep session.');
-      }
-      const nowMs = Date.now();
-      const sleptMinutes = Math.min(
-        1440,
-        Math.max(1, Math.round((nowMs - store.sleepState.sleepStartedAtMs) / 60000))
-      );
-      store.sleepState = { isSleeping: false, sleepStartedAtMs: null };
-      saveStore(store);
-      let creditResult: CreditUnusedResult = {
-        creditedMinutes: 0,
-        newBalanceMinutes:
-          store.transactions.length > 0 ? store.transactions[0].balanceAfterMinutes : 0,
-      };
-      if (creditUnused) {
-        const api = createWebMissionApi();
-        creditResult = await api.logNonStudyUnused('sleep', sleptMinutes, 'Sleep Tracker');
-      } else {
-        notify();
-      }
-      return { sleptMinutes, creditResult };
-    },
-
-    cancelSleep: async () => {
-      const store = loadStore();
-      store.sleepState = { isSleeping: false, sleepStartedAtMs: null };
-      saveStore(store);
-      notify();
-      return store.sleepState;
-    },
 
     applyHolidayRange: async (startDateKey, endDateKey, reason) => {
       if (!startDateKey || !endDateKey || endDateKey < startDateKey) {

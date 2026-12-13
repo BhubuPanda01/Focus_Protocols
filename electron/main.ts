@@ -16,7 +16,7 @@ import zlib from 'node:zlib';
 import { formatDurationMs } from '../src/engines/countdown';
 import { MissionDatabase } from '../src/engines/database';
 import { MissionController } from '../src/engines/missionController';
-import { AppSettings, NonStudyCategoryKey, RewardItem } from '../src/shared/types';
+import { AppSettings, BreakSegment, RewardItem } from '../src/shared/types';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -303,23 +303,15 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(
-    'mission:logNonStudyUnused',
-    (_e, categoryKey: NonStudyCategoryKey, actualMinutes: number, note: string) => {
-      const res = controller.logAndCreditNonStudyUnused(categoryKey, actualMinutes, note || '');
+    'mission:saveBreakLog',
+    (_e, fromMs: number, toMs: number, segments: BreakSegment[]) => {
+      const res = controller.saveBreakLog(fromMs, toMs, segments);
       broadcastState();
       return res;
     }
   );
 
-  ipcMain.handle('mission:transferToStudy', (_e, minutes: number, note: string) => {
-    const res = controller.transferTimeBankToStudy(minutes, note || '');
-    broadcastState();
-    return res;
-  });
-
-  ipcMain.handle('mission:getTimeBankTransactions', (_e, limit = 100) =>
-    controller.getTimeBankTransactions(limit)
-  );
+  ipcMain.handle('mission:getBreakLogs', (_e, limit = 200) => controller.getBreakLogs(limit));
 
   ipcMain.handle('mission:getSessions', () => controller.getSessions());
 
@@ -364,39 +356,6 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('mission:getEarnedBadges', () => controller.getEarnedBadges());
-
-  ipcMain.handle(
-    'mission:startNonStudyBreak',
-    (_e, categoryKey: NonStudyCategoryKey, note: string) => {
-      const res = controller.startNonStudyBreak(categoryKey, note || '');
-      broadcastState();
-      return res;
-    }
-  );
-
-  ipcMain.handle('mission:stopNonStudyBreak', () => {
-    const res = controller.stopNonStudyBreak();
-    broadcastState();
-    return res;
-  });
-
-  ipcMain.handle('mission:startSleep', () => {
-    const res = controller.startSleep();
-    broadcastState();
-    return res;
-  });
-
-  ipcMain.handle('mission:wakeUpAndLogSleep', (_e, creditUnused: boolean) => {
-    const res = controller.wakeUpAndLogSleep(creditUnused);
-    broadcastState();
-    return res;
-  });
-
-  ipcMain.handle('mission:cancelSleep', () => {
-    const res = controller.cancelSleep();
-    broadcastState();
-    return res;
-  });
 
   ipcMain.handle(
     'mission:applyHolidayRange',

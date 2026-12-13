@@ -9,7 +9,6 @@ import {
   Power,
   Settings,
   Sparkles,
-  Wallet,
 } from 'lucide-react';
 import { BadgesView } from './components/BadgesView';
 import { DashboardView } from './components/DashboardView';
@@ -17,11 +16,10 @@ import { HistoryView } from './components/HistoryView';
 import { ScratchCardsView } from './components/ScratchCardsView';
 import { SettingsView } from './components/SettingsView';
 import { SetupWizard } from './components/SetupWizard';
-import { TimeBankView } from './components/TimeBankView';
 import { DashboardSnapshot } from './shared/types';
 import { playTone } from './utils/sound';
 
-type NavTab = 'dashboard' | 'timebank' | 'rewards' | 'history' | 'badges' | 'settings';
+type NavTab = 'dashboard' | 'rewards' | 'history' | 'badges' | 'settings';
 
 export function App() {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
@@ -84,8 +82,8 @@ export function App() {
 
   if (errorMsg) {
     return (
-      <div className="min-h-screen bg-[#0B0D12] text-white flex items-center justify-center p-6">
-        <div className="bg-[#11141C] border border-[#F87171]/40 rounded-2xl p-6 max-w-md text-center space-y-3">
+      <div className="min-h-screen bg-[#090B10] text-white flex items-center justify-center p-6">
+        <div className="bg-[#10141E] border border-[#F87171]/40 rounded-2xl p-6 max-w-md text-center space-y-3">
           <div className="text-sm font-semibold text-[#F87171]">Mission Engine Error</div>
           <div className="text-xs text-[#8A94A6]">{errorMsg}</div>
         </div>
@@ -95,7 +93,7 @@ export function App() {
 
   if (!snapshot) {
     return (
-      <div className="min-h-screen bg-[#0B0D12] text-[#8A94A6] flex items-center justify-center text-sm">
+      <div className="min-h-screen bg-[#090B10] text-[#8A94A6] flex items-center justify-center text-sm">
         Initializing Mission 23 May 2027...
       </div>
     );
@@ -137,7 +135,7 @@ export function App() {
         particleCount: 90,
         spread: 70,
         origin: { y: 0.6 },
-        colors: ['#9D8DF1', '#C4B5FD', '#34D399'],
+        colors: ['#F59E0B', '#FBBF24', '#34D399'],
       });
       setCelebrationBanner(
         `Milestone Reached! Scratch Card #${res.newlyUnlockedCards[0].milestoneNumber} unlocked — head to Scratch Cards to reveal your reward.`
@@ -163,7 +161,6 @@ export function App() {
     badge?: number;
   }> = [
     { id: 'dashboard', label: 'Mission Control', icon: LayoutDashboard },
-    { id: 'timebank', label: 'Time Bank', icon: Wallet },
     {
       id: 'rewards',
       label: 'Scratch Cards',
@@ -176,15 +173,19 @@ export function App() {
   ];
 
   const bgClass =
-    snapshot.settings.theme === 'midnight' ? 'bg-[#07090E]' : 'bg-[#0B0D12]';
+    snapshot.settings.theme === 'midnight-indigo'
+      ? 'bg-[#070912]'
+      : snapshot.settings.theme === 'charcoal-lavender'
+        ? 'bg-[#0B0D12]'
+        : 'bg-[#090B10]';
 
   return (
     <div className={`min-h-screen ${bgClass} text-[#F3F4F6] flex flex-col md:flex-row`}>
       {/* Minimal Sidebar */}
-      <aside className="w-full md:w-60 shrink-0 bg-[#0F1219] border-b md:border-b-0 md:border-r border-[#1E2432] flex flex-col justify-between p-4">
+      <aside className="w-full md:w-60 shrink-0 bg-[#0D1018] border-b md:border-b-0 md:border-r border-[#1A2130] flex flex-col justify-between p-4">
         <div className="space-y-6">
           <div className="px-2 pt-1">
-            <div className="text-[11px] font-semibold uppercase tracking-widest text-[#9D8DF1]">
+            <div className="text-[11px] font-semibold uppercase tracking-widest text-[#FBBF24]">
               UPSC CSE 2027
             </div>
             <div className="text-sm font-semibold text-white mt-0.5">Mission 23 May</div>
@@ -200,8 +201,8 @@ export function App() {
                   onClick={() => setActiveTab(item.id)}
                   className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
                     isActive
-                      ? 'bg-[#9D8DF1]/15 text-[#9D8DF1] border border-[#9D8DF1]/30'
-                      : 'text-[#8A94A6] hover:text-white hover:bg-[#171B26] border border-transparent'
+                      ? 'bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30'
+                      : 'text-[#8A94A6] hover:text-white hover:bg-[#161B28] border border-transparent'
                   }`}
                 >
                   <span className="flex items-center gap-2.5">
@@ -209,7 +210,7 @@ export function App() {
                     {item.label}
                   </span>
                   {item.badge !== undefined && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-[#9D8DF1] text-[#0B0D12] text-[10px] font-bold">
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#F59E0B] text-[#090B10] text-[10px] font-bold">
                       {item.badge}
                     </span>
                   )}
@@ -219,17 +220,17 @@ export function App() {
           </nav>
         </div>
 
-        <div className="hidden md:flex flex-col gap-1.5 pt-4 border-t border-[#1E2432]">
+        <div className="hidden md:flex flex-col gap-1.5 pt-4 border-t border-[#1A2130]">
           <button
             onClick={() => window.missionAPI.minimizeToTray()}
-            className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-[#8A94A6] hover:text-white hover:bg-[#171B26] transition-colors"
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-[#8A94A6] hover:text-white hover:bg-[#161B28] transition-colors"
           >
             <Minimize2 className="w-3.5 h-3.5" />
             Minimize to Tray
           </button>
           <button
             onClick={() => window.missionAPI.quitApp()}
-            className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-[#8A94A6] hover:text-[#F87171] hover:bg-[#171B26] transition-colors"
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-[#8A94A6] hover:text-[#F87171] hover:bg-[#161B28] transition-colors"
           >
             <Power className="w-3.5 h-3.5" />
             Quit Application
@@ -241,14 +242,14 @@ export function App() {
       <main className="flex-1 overflow-y-auto p-5 sm:p-8">
         <div className="max-w-6xl mx-auto space-y-6">
           {celebrationBanner && (
-            <div className="flex items-center justify-between gap-4 bg-[#9D8DF1]/15 border border-[#9D8DF1]/40 rounded-xl px-4 py-3 text-xs text-white">
+            <div className="flex items-center justify-between gap-4 bg-[#F59E0B]/15 border border-[#F59E0B]/40 rounded-xl px-4 py-3 text-xs text-white">
               <div className="flex items-center gap-2.5">
-                <Sparkles className="w-4 h-4 text-[#9D8DF1] shrink-0" />
+                <Sparkles className="w-4 h-4 text-[#FBBF24] shrink-0" />
                 <span>{celebrationBanner}</span>
               </div>
               <button
                 onClick={() => setCelebrationBanner(null)}
-                className="text-[#9D8DF1] hover:text-white text-xs font-medium"
+                className="text-[#FBBF24] hover:text-white text-xs font-medium"
               >
                 Dismiss
               </button>
@@ -266,15 +267,6 @@ export function App() {
               onDismissRecovery={handleDismissRecovery}
               onRefresh={refreshSnapshot}
               onNavigate={setActiveTab}
-            />
-          )}
-
-          {activeTab === 'timebank' && (
-            <TimeBankView
-              summary={snapshot.timeBank}
-              activeNonStudy={snapshot.activeNonStudy}
-              sleepState={snapshot.sleepState}
-              onRefresh={refreshSnapshot}
             />
           )}
 

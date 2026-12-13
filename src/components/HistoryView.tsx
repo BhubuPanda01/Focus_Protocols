@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Edit3, FileText, History as HistoryIcon } from 'lucide-react';
-import { SessionAuditEntry, StudySession } from '../shared/types';
+import { Coffee, Download, Edit3, FileText, History as HistoryIcon } from 'lucide-react';
+import { BreakLogEntry, SessionAuditEntry, StudySession } from '../shared/types';
 import {
   formatDateKeyLabel,
   formatDecimalHours,
+  formatHoursMinutesFromMinutes,
   formatHoursMinutesFromMs,
   formatLocalDateTime,
   formatLocalTime,
@@ -23,7 +24,8 @@ function toLocalDateTimeInputValue(ms: number): string {
 export const HistoryView: React.FC<HistoryViewProps> = ({ totalFocusedMs, onRefresh }) => {
   const [sessions, setSessions] = useState<StudySession[]>([]);
   const [auditLog, setAuditLog] = useState<SessionAuditEntry[]>([]);
-  const [showAudit, setShowAudit] = useState(false);
+  const [breakLogs, setBreakLogs] = useState<BreakLogEntry[]>([]);
+  const [viewMode, setViewMode] = useState<'sessions' | 'breaks' | 'audit'>('sessions');
 
   // Correction modal state
   const [editing, setEditing] = useState<StudySession | null>(null);
@@ -34,12 +36,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ totalFocusedMs, onRefr
   const [err, setErr] = useState<string | null>(null);
 
   const loadData = async () => {
-    const [s, a] = await Promise.all([
+    const [s, a, b] = await Promise.all([
       window.missionAPI.getSessions(),
       window.missionAPI.getAuditLog(),
+      window.missionAPI.getBreakLogs(200),
     ]);
     setSessions(s);
     setAuditLog(a);
+    setBreakLogs(b);
   };
 
   useEffect(() => {
@@ -128,24 +132,35 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ totalFocusedMs, onRefr
 
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setShowAudit(false)}
+            onClick={() => setViewMode('sessions')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border ${
-              !showAudit
-                ? 'bg-[#9D8DF1]/15 border-[#9D8DF1]/40 text-[#9D8DF1]'
-                : 'bg-[#11141C] border-[#222836] text-[#8A94A6] hover:text-white'
+              viewMode === 'sessions'
+                ? 'bg-[#F59E0B]/15 border-[#F59E0B]/40 text-[#FBBF24]'
+                : 'bg-[#10141E] border-[#1F2738] text-[#8A94A6] hover:text-white'
             }`}
           >
             <HistoryIcon className="w-3.5 h-3.5" />
             Attendance Log ({sessions.length})
           </button>
           <button
-            onClick={() => setShowAudit(true)}
+            onClick={() => setViewMode('breaks')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border ${
-              showAudit
-                ? 'bg-[#9D8DF1]/15 border-[#9D8DF1]/40 text-[#9D8DF1]'
-                : 'bg-[#11141C] border-[#222836] text-[#8A94A6] hover:text-white'
+              viewMode === 'breaks'
+                ? 'bg-[#F59E0B]/15 border-[#F59E0B]/40 text-[#FBBF24]'
+                : 'bg-[#10141E] border-[#1F2738] text-[#8A94A6] hover:text-white'
+            }`}
+          >
+            <Coffee className="w-3.5 h-3.5" />
+            Break Logs ({breakLogs.length})
+          </button>
+          <button
+            onClick={() => setViewMode('audit')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border ${
+              viewMode === 'audit'
+                ? 'bg-[#F59E0B]/15 border-[#F59E0B]/40 text-[#FBBF24]'
+                : 'bg-[#10141E] border-[#1F2738] text-[#8A94A6] hover:text-white'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
@@ -244,7 +259,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ totalFocusedMs, onRefr
       )}
 
       {/* Table */}
-      {!showAudit ? (
+      {viewMode === 'sessions' ? (
         <div className="bg-[#11141C] border border-[#222836] rounded-2xl overflow-hidden">
           {sessions.length === 0 ? (
             <div className="p-10 text-center text-xs text-[#8A94A6]">
@@ -302,8 +317,46 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ totalFocusedMs, onRefr
             </div>
           )}
         </div>
+      ) : viewMode === 'breaks' ? (
+        <div className="bg-[#10141E] border border-[#1F2738] rounded-2xl p-5 space-y-3">
+          {breakLogs.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[#8A94A6]">
+              No break breakdowns logged yet. When you re-clock in after a break, you can divide
+              your away time across tags.
+            </div>
+          ) : (
+            breakLogs.map((b) => (
+              <div
+                key={b.id}
+                className="bg-[#161B28]/70 border border-[#1F2738] rounded-xl p-4 text-xs space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-white">
+                    {formatDateKeyLabel(b.dateKey)} · {formatLocalTime(b.fromMs)} –{' '}
+                    {formatLocalTime(b.toMs)}
+                  </span>
+                  <span className="font-mono text-[#FBBF24]">
+                    {b.totalGapSeconds < 60
+                      ? `${b.totalGapSeconds}s`
+                      : formatHoursMinutesFromMinutes(Math.round(b.totalGapSeconds / 60))}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {b.segments.map((seg, idx) => (
+                    <span
+                      key={`${seg.tagKey}-${idx}`}
+                      className="px-2.5 py-1 rounded-lg bg-[#090B10] border border-[#1F2738] text-[#E5E7EB]"
+                    >
+                      {seg.tagLabel}: <span className="font-mono text-[#FBBF24]">{seg.minutes}m</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       ) : (
-        <div className="bg-[#11141C] border border-[#222836] rounded-2xl p-5 space-y-3">
+        <div className="bg-[#10141E] border border-[#1F2738] rounded-2xl p-5 space-y-3">
           {auditLog.length === 0 ? (
             <div className="py-8 text-center text-xs text-[#8A94A6]">
               No manual corrections have been made.

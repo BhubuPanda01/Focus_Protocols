@@ -11,12 +11,9 @@ contextBridge.exposeInMainWorld('missionAPI', {
 
   saveSettings: (settings) => ipcRenderer.invoke('mission:saveSettings', settings),
 
-  logNonStudyUnused: (categoryKey, actualMinutes, note) =>
-    ipcRenderer.invoke('mission:logNonStudyUnused', categoryKey, actualMinutes, note),
-  transferToStudy: (minutes, note) =>
-    ipcRenderer.invoke('mission:transferToStudy', minutes, note),
-  getTimeBankTransactions: (limit) =>
-    ipcRenderer.invoke('mission:getTimeBankTransactions', limit),
+  saveBreakLog: (fromMs, toMs, segments) =>
+    ipcRenderer.invoke('mission:saveBreakLog', fromMs, toMs, segments),
+  getBreakLogs: (limit) => ipcRenderer.invoke('mission:getBreakLogs', limit),
 
   getSessions: () => ipcRenderer.invoke('mission:getSessions'),
   correctSession: (sessionId, newStartedAtMs, newEndedAtMs, newTotalPausedMs, reason) =>
@@ -39,15 +36,6 @@ contextBridge.exposeInMainWorld('missionAPI', {
   redeemCard: (cardId) => ipcRenderer.invoke('mission:redeemCard', cardId),
 
   getEarnedBadges: () => ipcRenderer.invoke('mission:getEarnedBadges'),
-
-  startNonStudyBreak: (categoryKey, note) =>
-    ipcRenderer.invoke('mission:startNonStudyBreak', categoryKey, note),
-  stopNonStudyBreak: () => ipcRenderer.invoke('mission:stopNonStudyBreak'),
-
-  startSleep: () => ipcRenderer.invoke('mission:startSleep'),
-  wakeUpAndLogSleep: (creditUnused) =>
-    ipcRenderer.invoke('mission:wakeUpAndLogSleep', creditUnused),
-  cancelSleep: () => ipcRenderer.invoke('mission:cancelSleep'),
 
   applyHolidayRange: (startDateKey, endDateKey, reason) =>
     ipcRenderer.invoke('mission:applyHolidayRange', startDateKey, endDateKey, reason),

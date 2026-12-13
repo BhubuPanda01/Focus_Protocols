@@ -1,62 +1,13 @@
-import { AppSettings, ExamCountdownStats, NonStudyCategoryKey, TimeBudgetCategory } from '../shared/types';
+import { AppSettings, BreakTagOption, ExamCountdownStats } from '../shared/types';
 
-export const DEFAULT_NON_STUDY_CATEGORIES: TimeBudgetCategory[] = [
-  {
-    key: 'sleep',
-    label: 'Sleep',
-    allocatedMinutes: 7 * 60,
-    recommendedMinMinutes: 6 * 60,
-    rolloverEligible: true,
-    isEssentialHealth: true,
-  },
-  {
-    key: 'refreshment',
-    label: 'Brushing & Morning Refreshment',
-    allocatedMinutes: 60,
-    recommendedMinMinutes: 20,
-    rolloverEligible: true,
-    isEssentialHealth: false,
-  },
-  {
-    key: 'bathing',
-    label: 'Bathing & Personal Hygiene',
-    allocatedMinutes: 45,
-    recommendedMinMinutes: 20,
-    rolloverEligible: true,
-    isEssentialHealth: false,
-  },
-  {
-    key: 'meals',
-    label: 'Meals & Hydration',
-    allocatedMinutes: 105,
-    recommendedMinMinutes: 45,
-    rolloverEligible: true,
-    isEssentialHealth: true,
-  },
-  {
-    key: 'exercise',
-    label: 'Exercise & Walking',
-    allocatedMinutes: 60,
-    recommendedMinMinutes: 20,
-    rolloverEligible: true,
-    isEssentialHealth: true,
-  },
-  {
-    key: 'selfCare',
-    label: 'Self-Care & Decompression',
-    allocatedMinutes: 45,
-    recommendedMinMinutes: 0,
-    rolloverEligible: true,
-    isEssentialHealth: false,
-  },
-  {
-    key: 'other',
-    label: 'Other Essential Personal Activities',
-    allocatedMinutes: 45,
-    recommendedMinMinutes: 0,
-    rolloverEligible: true,
-    isEssentialHealth: false,
-  },
+export const BREAK_TAG_OPTIONS: BreakTagOption[] = [
+  { key: 'sleep', label: 'Sleep / Nap' },
+  { key: 'meals', label: 'Meals & Hydration' },
+  { key: 'refreshment', label: 'Brushing & Refreshment' },
+  { key: 'bathing', label: 'Bathing & Hygiene' },
+  { key: 'exercise', label: 'Exercise & Walking' },
+  { key: 'selfCare', label: 'Self-Care & Rest' },
+  { key: 'other', label: 'Other Essential' },
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -65,13 +16,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   examDateIso: '2027-05-23',
   prepStartDateIso: '2026-12-13',
   prepDeadlineLocalIso: '2027-05-20T23:59:59',
+  dailyStudyTargetHours: 13, // 13 hours from 24 hours target
   dailyStreakThresholdMinutes: 120, // 2 hours default minimum qualifying study
   rewardMilestoneHours: 112, // 16 * 7 = 112 hours
-  customTargetStudyHours: 0, // 0 = auto-computed from daily allocation * campaign days
-  nonStudyCategories: DEFAULT_NON_STUDY_CATEGORIES,
+  customTargetStudyHours: 0, // 0 = auto-computed from dailyStudyTargetHours * campaign days
   notificationsEnabled: true,
   soundEnabled: true,
-  theme: 'dark',
+  theme: 'obsidian-gold',
 };
 
 /**
@@ -95,11 +46,6 @@ export function parseLocalDateTimeMs(localIso: string): number {
   return new Date(y, (m || 1) - 1, d || 1, hh, mm, ss, 0).getTime();
 }
 
-export function getDailyStudyAllocationMinutes(categories: TimeBudgetCategory[]): number {
-  const nonStudy = categories.reduce((sum, c) => sum + Math.max(0, c.allocatedMinutes), 0);
-  return Math.max(0, 1440 - nonStudy);
-}
-
 export function computeExamCountdown(
   settings: AppSettings,
   nowMs: number = Date.now()
@@ -115,14 +61,16 @@ export function computeExamCountdown(
   const totalCampaignMs = Math.max(1, deadlineMs - prepStartMs);
   const totalCampaignCalendarHours = Math.round((totalCampaignMs / 3600000) * 10) / 10;
 
-  const dailyStudyMinutes = getDailyStudyAllocationMinutes(settings.nonStudyCategories);
-  const dailyStudyFraction = dailyStudyMinutes / 1440;
+  const dailyStudyHours = Math.max(1, Math.min(24, settings.dailyStudyTargetHours || 13));
+  const dailyStudyFraction = dailyStudyHours / 24;
 
   const plannedRemainingStudyHours = Math.round((diffMs / 3600000) * dailyStudyFraction * 10) / 10;
 
   const autoTargetStudyHours = Math.round((totalCampaignMs / 3600000) * dailyStudyFraction);
   const targetStudyHours =
-    settings.customTargetStudyHours > 0 ? settings.customTargetStudyHours : Math.max(1, autoTargetStudyHours);
+    settings.customTargetStudyHours > 0
+      ? settings.customTargetStudyHours
+      : Math.max(1, autoTargetStudyHours);
 
   return {
     nowMs,
@@ -151,11 +99,4 @@ export function formatDurationMs(ms: number): string {
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-export function getCategoryByKey(
-  categories: TimeBudgetCategory[],
-  key: NonStudyCategoryKey
-): TimeBudgetCategory | undefined {
-  return categories.find((c) => c.key === key);
 }

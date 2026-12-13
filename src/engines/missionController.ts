@@ -1,36 +1,22 @@
 import {
-  ActiveNonStudyState,
   ActiveSessionState,
   AppSettings,
+  BreakLogEntry,
+  BreakSegment,
   ClockOutResult,
-  CreditUnusedResult,
   DashboardSnapshot,
   EarnedBadge,
   HolidayEntry,
-  NonStudyCategoryKey,
   RewardItem,
   ScratchCard,
   SessionAuditEntry,
-  SleepLogState,
   StudyGapSuggestion,
   StudySession,
-  TimeBankTransaction,
 } from '../shared/types';
-import {
-  computeExamCountdown,
-  getDailyStudyAllocationMinutes,
-  getLocalDateKey,
-} from './countdown';
+import { computeExamCountdown, getLocalDateKey } from './countdown';
 import { MissionDatabase } from './database';
 import { computeEarnedMilestonesCount, selectNextReward } from './rewards';
 import { computeStreakStats, evaluateNewlyEarnedBadges } from './streaksAndBadges';
-import {
-  buildDailyTimeBudgetSummary,
-  computeCreditableMinutes,
-  validateTimeBudget,
-} from './timeBudget';
-
-// ClockOutResult and CreditUnusedResult imported from ../shared/types
 
 export class MissionController {
   constructor(private db: MissionDatabase) {}
@@ -260,7 +246,7 @@ export class MissionController {
     // 2. Streaks & Badges
     const sessions = this.db.getAllStudySessions();
     const holidayKeys = new Set(this.db.getHolidays().map((h) => h.dateKey));
-    const dailyStudyHours = getDailyStudyAllocationMinutes(settings.nonStudyCategories) / 60;
+    const dailyStudyHours = Math.max(1, Math.min(24, settings.dailyStudyTargetHours || 13));
     const streak = computeStreakStats(
       sessions,
       settings.dailyStreakThresholdMinutes,
@@ -318,122 +304,43 @@ export class MissionController {
     return this.db.getAuditLog();
   }
 
-  // ---- Time Budget & Flexible Time Bank ----
+  // ---- Settings ----
 
   saveSettings(next: AppSettings): AppSettings {
-    const validation = validateTimeBudget(next.nonStudyCategories);
-    if (!validation.valid) {
-      throw new Error(validation.error || 'Invalid 24-hour time budget.');
-    }
-    return this.db.saveSettings(next);
-  }
-
-  logAndCreditNonStudyUnused(
-    categoryKey: NonStudyCategoryKey,
-    actualUsedMinutes: number,
-    note = '',
-    nowMs: number = Date.now()
-  ): CreditUnusedResult {
-    const settings = this.db.getSettings();
-    const category = settings.nonStudyCategories.find((c) => c.key === categoryKey);
-    if (!category) {
-      throw new Error('Unknown non-study category.');
-    }
-
-    const dateKey = getLocalDateKey(nowMs);
-
-    return this.db.runTransaction(() => {
-      const usages = this.db.getDailyCategoryUsages(dateKey);
-      const existing = usages.find((u) => u.categoryKey === categoryKey);
-      const alreadyCredited = existing?.creditedToBankMinutes ?? 0;
-
-      const evalResult = computeCreditableMinutes(category, actualUsedMinutes, alreadyCredited);
-      if (!evalResult.valid) {
-        throw new Error(evalResult.error || 'Cannot credit unused minutes.');
-      }
-
-      const credit = evalResult.creditableMinutes;
-      this.db.upsertDailyCategoryUsage(
-        {
-          dateKey,
-          categoryKey,
-          actualMinutes: Math.round(actualUsedMinutes),
-          creditedToBankMinutes: alreadyCredited + credit,
-        },
-        true
-      );
-
-      let newBalance = this.db.getTimeBankBalanceMinutes();
-      if (credit > 0) {
-        newBalance += credit;
-        const tx: TimeBankTransaction = {
-          id: `tb-${nowMs}-${Math.random().toString(36).slice(2, 8)}`,
-          dateKey,
-          type: 'CREDIT_FROM_NON_STUDY',
-          categoryKey,
-          categoryLabel: category.label,
-          minutes: credit,
-          balanceAfterMinutes: newBalance,
-          note: note.trim() || `Unused ${category.label} time credited`,
-          createdAtMs: nowMs,
-        };
-        this.db.insertTimeBankTransaction(tx, true);
-      }
-
-      return {
-        creditedMinutes: credit,
-        newBalanceMinutes: newBalance,
-        healthWarning: evalResult.healthWarning,
-      };
+    const targetH = Math.max(1, Math.min(24, Number(next.dailyStudyTargetHours) || 13));
+    return this.db.saveSettings({
+      ...next,
+      dailyStudyTargetHours: targetH,
     });
   }
 
-  transferTimeBankToStudy(
-    minutes: number,
-    note = '',
+  // ---- Break Logs (Re-Clock-In Breakdown) ----
+
+  saveBreakLog(
+    fromMs: number,
+    toMs: number,
+    segments: BreakSegment[],
     nowMs: number = Date.now()
-  ): TimeBankTransaction {
-    const safeMinutes = Math.round(minutes);
-    if (!Number.isFinite(safeMinutes) || safeMinutes <= 0) {
-      throw new Error('Transfer duration must be greater than 0 minutes.');
+  ): BreakLogEntry {
+    const cleanSegments = segments.filter((s) => s.minutes > 0);
+    if (cleanSegments.length === 0) {
+      throw new Error('Add at least one break segment with duration > 0 minutes.');
     }
-
-    const dateKey = getLocalDateKey(nowMs);
-
-    return this.db.runTransaction(() => {
-      const currentBalance = this.db.getTimeBankBalanceMinutes();
-      if (safeMinutes > currentBalance) {
-        throw new Error(
-          `Insufficient Flexible Time Bank balance (${currentBalance}m available, requested ${safeMinutes}m).`
-        );
-      }
-
-      const settings = this.db.getSettings();
-      const baseStudy = getDailyStudyAllocationMinutes(settings.nonStudyCategories);
-      const alreadyTransferredToday = this.db.getTodayTransferredToStudyMinutes(dateKey);
-      if (baseStudy + alreadyTransferredToday + safeMinutes > 1440) {
-        throw new Error('Transfer would exceed the physical 24-hour limit for today.');
-      }
-
-      const newBalance = currentBalance - safeMinutes;
-      const tx: TimeBankTransaction = {
-        id: `tb-${nowMs}-${Math.random().toString(36).slice(2, 8)}`,
-        dateKey,
-        type: 'TRANSFER_TO_STUDY',
-        categoryKey: null,
-        categoryLabel: 'Study Allocation',
-        minutes: safeMinutes,
-        balanceAfterMinutes: newBalance,
-        note: note.trim() || 'Transferred from Flexible Time Bank to Study Allocation',
-        createdAtMs: nowMs,
-      };
-      this.db.insertTimeBankTransaction(tx, true);
-      return tx;
-    });
+    const totalGapSeconds = Math.max(1, Math.round((toMs - fromMs) / 1000));
+    const entry: BreakLogEntry = {
+      id: `brk-${nowMs}-${Math.random().toString(36).slice(2, 8)}`,
+      dateKey: getLocalDateKey(toMs),
+      fromMs,
+      toMs,
+      totalGapSeconds,
+      segments: cleanSegments,
+      createdAtMs: nowMs,
+    };
+    return this.db.insertBreakLog(entry);
   }
 
-  getTimeBankTransactions(limit = 100): TimeBankTransaction[] {
-    return this.db.getTimeBankTransactions(limit);
+  getBreakLogs(limit = 200): BreakLogEntry[] {
+    return this.db.getBreakLogs(limit);
   }
 
   // ---- Rewards & Scratch Cards ----
@@ -464,157 +371,6 @@ export class MissionController {
 
   getEarnedBadges(): EarnedBadge[] {
     return this.db.getEarnedBadges();
-  }
-
-  // ---- Non-Study Break Timer ----
-
-  getActiveNonStudy(nowMs: number = Date.now()): ActiveNonStudyState {
-    const raw = this.db.getRawActiveNonStudy();
-    const elapsedMs =
-      raw.status === 'RUNNING' && raw.startedAtMs !== null
-        ? Math.max(0, nowMs - raw.startedAtMs)
-        : 0;
-    return { ...raw, elapsedMs };
-  }
-
-  startNonStudyBreak(
-    categoryKey: NonStudyCategoryKey,
-    note = '',
-    nowMs: number = Date.now()
-  ): ActiveNonStudyState {
-    const current = this.db.getRawActiveNonStudy();
-    if (current.status === 'RUNNING') {
-      throw new Error(`Already timing "${current.categoryLabel}". Stop it before starting another.`);
-    }
-    const settings = this.db.getSettings();
-    const cat = settings.nonStudyCategories.find((c) => c.key === categoryKey);
-    if (!cat) {
-      throw new Error('Unknown non-study category.');
-    }
-
-    this.db.updateActiveNonStudy(
-      {
-        status: 'RUNNING',
-        categoryKey,
-        categoryLabel: cat.label,
-        startedAtMs: nowMs,
-        note: note.trim(),
-      },
-      true
-    );
-    return this.getActiveNonStudy(nowMs);
-  }
-
-  stopNonStudyBreak(nowMs: number = Date.now()): {
-    categoryKey: NonStudyCategoryKey;
-    categoryLabel: string;
-    loggedMinutes: number;
-    totalActualMinutesToday: number;
-  } {
-    const current = this.db.getRawActiveNonStudy();
-    if (current.status !== 'RUNNING' || !current.categoryKey || current.startedAtMs === null) {
-      throw new Error('No active non-study break timer.');
-    }
-
-    const loggedMinutes = Math.max(1, Math.round((nowMs - current.startedAtMs) / 60000));
-    const dateKey = getLocalDateKey(nowMs);
-    const categoryKey = current.categoryKey;
-    const categoryLabel = current.categoryLabel;
-
-    return this.db.runTransaction(() => {
-      const usages = this.db.getDailyCategoryUsages(dateKey);
-      const existing = usages.find((u) => u.categoryKey === categoryKey);
-      const totalActualMinutesToday = (existing?.actualMinutes ?? 0) + loggedMinutes;
-
-      this.db.upsertDailyCategoryUsage(
-        {
-          dateKey,
-          categoryKey,
-          actualMinutes: totalActualMinutesToday,
-          creditedToBankMinutes: existing?.creditedToBankMinutes ?? 0,
-        },
-        true
-      );
-
-      this.db.updateActiveNonStudy(
-        {
-          status: 'IDLE',
-          categoryKey: null,
-          categoryLabel: '',
-          startedAtMs: null,
-          note: '',
-        },
-        false
-      );
-
-      return {
-        categoryKey,
-        categoryLabel,
-        loggedMinutes,
-        totalActualMinutesToday,
-      };
-    });
-  }
-
-  // ---- Shutdown-Safe Sleep Tracker ----
-
-  getSleepState(): SleepLogState {
-    return this.db.getSleepState();
-  }
-
-  startSleep(nowMs: number = Date.now()): SleepLogState {
-    const state: SleepLogState = {
-      isSleeping: true,
-      sleepStartedAtMs: nowMs,
-    };
-    this.db.updateSleepState(state, true);
-    return state;
-  }
-
-  cancelSleep(): SleepLogState {
-    const state: SleepLogState = { isSleeping: false, sleepStartedAtMs: null };
-    this.db.updateSleepState(state, true);
-    return state;
-  }
-
-  wakeUpAndLogSleep(
-    creditUnused = true,
-    nowMs: number = Date.now()
-  ): { sleptMinutes: number; creditResult: CreditUnusedResult } {
-    const current = this.db.getSleepState();
-    if (!current.isSleeping || current.sleepStartedAtMs === null) {
-      throw new Error('No active sleep session recorded.');
-    }
-
-    const sleptMinutes = Math.min(1440, Math.max(1, Math.round((nowMs - current.sleepStartedAtMs) / 60000)));
-    this.db.updateSleepState({ isSleeping: false, sleepStartedAtMs: null }, true);
-
-    if (creditUnused) {
-      const creditResult = this.logAndCreditNonStudyUnused(
-        'sleep',
-        sleptMinutes,
-        'Logged via Sleep Tracker (shutdown-safe)',
-        nowMs
-      );
-      return { sleptMinutes, creditResult };
-    }
-
-    const dateKey = getLocalDateKey(nowMs);
-    const existing = this.db.getDailyCategoryUsages(dateKey).find((u) => u.categoryKey === 'sleep');
-    this.db.upsertDailyCategoryUsage({
-      dateKey,
-      categoryKey: 'sleep',
-      actualMinutes: sleptMinutes,
-      creditedToBankMinutes: existing?.creditedToBankMinutes ?? 0,
-    });
-
-    return {
-      sleptMinutes,
-      creditResult: {
-        creditedMinutes: 0,
-        newBalanceMinutes: this.db.getTimeBankBalanceMinutes(),
-      },
-    };
   }
 
   // ---- Holiday / Leave System ----
@@ -680,7 +436,6 @@ export class MissionController {
     const committedTotalMs = this.db.getTotalFocusedMs();
     const committedTodayMs = this.db.getTodayFocusedMs(todayKey);
 
-    // Include live active session elapsed time in live display totals
     const totalFocusedMs = committedTotalMs + activeSession.elapsedMs;
     const todayFocusedMs = committedTodayMs + activeSession.elapsedMs;
 
@@ -704,7 +459,7 @@ export class MissionController {
     const sessions = this.db.getAllStudySessions();
     const holidays = this.db.getHolidays();
     const holidayKeys = new Set(holidays.map((h) => h.dateKey));
-    const dailyStudyHours = getDailyStudyAllocationMinutes(settings.nonStudyCategories) / 60;
+    const dailyStudyHours = Math.max(1, Math.min(24, settings.dailyStudyTargetHours || 13));
     const streak = computeStreakStats(
       sessions,
       settings.dailyStreakThresholdMinutes,
@@ -713,37 +468,24 @@ export class MissionController {
       holidayKeys
     );
 
-    const usages = this.db.getDailyCategoryUsages(todayKey);
-    const bankBalance = this.db.getTimeBankBalanceMinutes();
-    const todayTransferred = this.db.getTodayTransferredToStudyMinutes(todayKey);
-    const totalAdditionalStudy = this.db.getTotalAdditionalStudyObtainedMinutes();
-    const timeBank = buildDailyTimeBudgetSummary(
-      todayKey,
-      settings.nonStudyCategories,
-      usages,
-      bankBalance,
-      todayTransferred,
-      totalAdditionalStudy
-    );
-
     const cards = this.db.getAllScratchCards();
     const unscratchedCardsCount = cards.filter((c) => !c.scratchedAtMs).length;
     const latestReward = cards.length > 0 ? cards[0] : null;
     const recentBadges = this.db.getEarnedBadges().slice(0, 4);
 
-    // Detect recent gap between last completed session today and now (or current active session start)
+    // Detect ANY gap > 0 seconds (up to 12h) since the latest completed session
     let recentGap: StudyGapSuggestion | null = null;
-    const todaySessions = sessions.filter((s) => s.dateKey === todayKey);
-    if (todaySessions.length > 0) {
-      const latestCompleted = todaySessions[0]; // sorted DESC by startedAtMs
+    if (sessions.length > 0) {
+      const latestCompleted = sessions[0]; // sorted DESC by startedAtMs
       const gapEndMs =
         activeSession.status !== 'IDLE' && activeSession.startedAtMs !== null
           ? activeSession.startedAtMs
           : nowMs;
-      const gapMin = Math.floor((gapEndMs - latestCompleted.endedAtMs) / 60000);
-      if (gapMin >= 1 && gapMin <= 720) {
+      const gapSeconds = Math.floor((gapEndMs - latestCompleted.endedAtMs) / 1000);
+      if (gapSeconds >= 1 && gapSeconds <= 12 * 3600) {
         recentGap = {
-          gapMinutes: gapMin,
+          gapSeconds,
+          gapMinutes: Math.max(1, Math.round(gapSeconds / 60)),
           fromMs: latestCompleted.endedAtMs,
           toMs: gapEndMs,
         };
@@ -754,8 +496,6 @@ export class MissionController {
       settings,
       countdown,
       activeSession,
-      activeNonStudy: this.getActiveNonStudy(nowMs),
-      sleepState: this.getSleepState(),
       holidays,
       recentGap,
       totalFocusedMs,
@@ -769,7 +509,6 @@ export class MissionController {
       overallProgressPercent,
       totalStudyHoursRemaining,
       streak,
-      timeBank,
       unscratchedCardsCount,
       latestReward,
       recentBadges,

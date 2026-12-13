@@ -2,19 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import initSqlJs, { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js';
 import {
-  ActiveNonStudyState,
   ActiveSessionState,
   AppSettings,
-  DailyCategoryUsage,
+  BreakLogEntry,
+  BreakSegment,
   EarnedBadge,
   HolidayEntry,
-  NonStudyCategoryKey,
   RewardItem,
   ScratchCard,
   SessionAuditEntry,
-  SleepLogState,
   StudySession,
-  TimeBankTransaction,
 } from '../shared/types';
 import { DEFAULT_SETTINGS, getLocalDateKey } from './countdown';
 import { DEFAULT_REWARDS } from './rewards';
@@ -162,24 +159,19 @@ export class MissionDatabase {
         earned_at_ms INTEGER NOT NULL
       );
 
-      CREATE TABLE IF NOT EXISTS active_non_study (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        status TEXT NOT NULL CHECK (status IN ('IDLE', 'RUNNING')),
-        category_key TEXT,
-        category_label TEXT NOT NULL DEFAULT '',
-        started_at_ms INTEGER,
-        note TEXT NOT NULL DEFAULT ''
-      );
-
-      CREATE TABLE IF NOT EXISTS sleep_state (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        is_sleeping INTEGER NOT NULL DEFAULT 0,
-        sleep_started_at_ms INTEGER
-      );
-
       CREATE TABLE IF NOT EXISTS holidays (
         date_key TEXT PRIMARY KEY,
         reason TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS break_logs (
+        id TEXT PRIMARY KEY,
+        date_key TEXT NOT NULL,
+        from_ms INTEGER NOT NULL,
+        to_ms INTEGER NOT NULL,
+        total_gap_seconds INTEGER NOT NULL,
+        segments_json TEXT NOT NULL,
         created_at_ms INTEGER NOT NULL
       );
     `);
@@ -200,19 +192,6 @@ export class MissionDatabase {
         `INSERT INTO active_session (id, status, session_id, started_at_ms, paused_at_ms, total_paused_ms, last_heartbeat_ms, suspended_at_ms, recovery_reason, note)
          VALUES (1, 'IDLE', NULL, NULL, NULL, 0, NULL, NULL, 'NONE', '')`
       );
-    }
-
-    const activeNonStudyRow = this.queryOne<{ id: number }>('SELECT id FROM active_non_study WHERE id = 1');
-    if (!activeNonStudyRow) {
-      this.db.run(
-        `INSERT INTO active_non_study (id, status, category_key, category_label, started_at_ms, note)
-         VALUES (1, 'IDLE', NULL, '', NULL, '')`
-      );
-    }
-
-    const sleepRow = this.queryOne<{ id: number }>('SELECT id FROM sleep_state WHERE id = 1');
-    if (!sleepRow) {
-      this.db.run(`INSERT INTO sleep_state (id, is_sleeping, sleep_started_at_ms) VALUES (1, 0, NULL)`);
     }
 
     const rewardCount = this.queryOne<{ cnt: number }>('SELECT COUNT(*) as cnt FROM rewards');
@@ -284,10 +263,6 @@ export class MissionDatabase {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
-      nonStudyCategories:
-        parsed.nonStudyCategories && parsed.nonStudyCategories.length > 0
-          ? parsed.nonStudyCategories
-          : DEFAULT_SETTINGS.nonStudyCategories,
     };
   }
 
@@ -557,111 +532,6 @@ export class MissionDatabase {
     return row?.total ?? 0;
   }
 
-  // ---- Time Bank & Daily Usage ----
-
-  getDailyCategoryUsages(dateKey: string): DailyCategoryUsage[] {
-    const rows = this.queryAll<{
-      date_key: string;
-      category_key: NonStudyCategoryKey;
-      actual_minutes: number;
-      credited_to_bank_minutes: number;
-    }>('SELECT * FROM daily_category_usage WHERE date_key = ?', [dateKey]);
-
-    return rows.map((r) => ({
-      dateKey: r.date_key,
-      categoryKey: r.category_key,
-      actualMinutes: r.actual_minutes,
-      creditedToBankMinutes: r.credited_to_bank_minutes,
-    }));
-  }
-
-  upsertDailyCategoryUsage(usage: DailyCategoryUsage, inTransaction = false): void {
-    const run = () => {
-      this.db.run(
-        `INSERT INTO daily_category_usage (date_key, category_key, actual_minutes, credited_to_bank_minutes)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(date_key, category_key) DO UPDATE SET
-           actual_minutes = excluded.actual_minutes,
-           credited_to_bank_minutes = excluded.credited_to_bank_minutes`,
-        [usage.dateKey, usage.categoryKey, usage.actualMinutes, usage.creditedToBankMinutes]
-      );
-    };
-    if (inTransaction) run();
-    else this.runTransaction(run);
-  }
-
-  getTimeBankBalanceMinutes(): number {
-    const row = this.queryOne<{ balance_after_minutes: number }>(
-      'SELECT balance_after_minutes FROM time_bank_transactions ORDER BY created_at_ms DESC, rowid DESC LIMIT 1'
-    );
-    return row ? row.balance_after_minutes : 0;
-  }
-
-  getTodayTransferredToStudyMinutes(dateKey: string): number {
-    const row = this.queryOne<{ total: number | null }>(
-      `SELECT SUM(minutes) as total FROM time_bank_transactions
-       WHERE date_key = ? AND type = 'TRANSFER_TO_STUDY'`,
-      [dateKey]
-    );
-    return row?.total ?? 0;
-  }
-
-  getTotalAdditionalStudyObtainedMinutes(): number {
-    const row = this.queryOne<{ total: number | null }>(
-      `SELECT SUM(minutes) as total FROM time_bank_transactions WHERE type = 'TRANSFER_TO_STUDY'`
-    );
-    return row?.total ?? 0;
-  }
-
-  getTimeBankTransactions(limit = 100): TimeBankTransaction[] {
-    const rows = this.queryAll<{
-      id: string;
-      date_key: string;
-      type: 'CREDIT_FROM_NON_STUDY' | 'TRANSFER_TO_STUDY';
-      category_key: NonStudyCategoryKey | null;
-      category_label: string;
-      minutes: number;
-      balance_after_minutes: number;
-      note: string;
-      created_at_ms: number;
-    }>('SELECT * FROM time_bank_transactions ORDER BY created_at_ms DESC, rowid DESC LIMIT ?', [limit]);
-
-    return rows.map((r) => ({
-      id: r.id,
-      dateKey: r.date_key,
-      type: r.type,
-      categoryKey: r.category_key,
-      categoryLabel: r.category_label,
-      minutes: r.minutes,
-      balanceAfterMinutes: r.balance_after_minutes,
-      note: r.note,
-      createdAtMs: r.created_at_ms,
-    }));
-  }
-
-  insertTimeBankTransaction(tx: TimeBankTransaction, inTransaction = false): void {
-    const run = () => {
-      this.db.run(
-        `INSERT INTO time_bank_transactions
-         (id, date_key, type, category_key, category_label, minutes, balance_after_minutes, note, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          tx.id,
-          tx.dateKey,
-          tx.type,
-          tx.categoryKey,
-          tx.categoryLabel,
-          tx.minutes,
-          tx.balanceAfterMinutes,
-          tx.note,
-          tx.createdAtMs,
-        ]
-      );
-    };
-    if (inTransaction) run();
-    else this.runTransaction(run);
-  }
-
   // ---- Rewards & Scratch Cards ----
 
   getAllRewards(): RewardItem[] {
@@ -844,69 +714,47 @@ export class MissionDatabase {
     else this.runTransaction(run);
   }
 
-  // ---- Non-Study Break Timer, Sleep State & Holidays ----
+  // ---- Break Logs & Holidays ----
 
-  getRawActiveNonStudy(): Omit<ActiveNonStudyState, 'elapsedMs'> {
-    const row = this.queryOne<{
-      status: 'IDLE' | 'RUNNING';
-      category_key: NonStudyCategoryKey | null;
-      category_label: string;
-      started_at_ms: number | null;
-      note: string;
-    }>('SELECT * FROM active_non_study WHERE id = 1');
-
-    if (!row) {
-      return {
-        status: 'IDLE',
-        categoryKey: null,
-        categoryLabel: '',
-        startedAtMs: null,
-        note: '',
-      };
-    }
-
-    return {
-      status: row.status,
-      categoryKey: row.category_key,
-      categoryLabel: row.category_label || '',
-      startedAtMs: row.started_at_ms,
-      note: row.note || '',
-    };
-  }
-
-  updateActiveNonStudy(state: Omit<ActiveNonStudyState, 'elapsedMs'>, persistNow = true): void {
-    const exec = () => {
+  insertBreakLog(entry: BreakLogEntry): BreakLogEntry {
+    this.runTransaction(() => {
       this.db.run(
-        `UPDATE active_non_study
-         SET status = ?, category_key = ?, category_label = ?, started_at_ms = ?, note = ?
-         WHERE id = 1`,
-        [state.status, state.categoryKey, state.categoryLabel, state.startedAtMs, state.note]
+        `INSERT INTO break_logs (id, date_key, from_ms, to_ms, total_gap_seconds, segments_json, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          entry.id,
+          entry.dateKey,
+          entry.fromMs,
+          entry.toMs,
+          entry.totalGapSeconds,
+          JSON.stringify(entry.segments),
+          entry.createdAtMs,
+        ]
       );
-    };
-    if (persistNow) this.runTransaction(exec);
-    else exec();
+    });
+    return entry;
   }
 
-  getSleepState(): SleepLogState {
-    const row = this.queryOne<{ is_sleeping: number; sleep_started_at_ms: number | null }>(
-      'SELECT * FROM sleep_state WHERE id = 1'
-    );
-    if (!row) return { isSleeping: false, sleepStartedAtMs: null };
-    return {
-      isSleeping: row.is_sleeping === 1,
-      sleepStartedAtMs: row.sleep_started_at_ms,
-    };
-  }
+  getBreakLogs(limit = 200): BreakLogEntry[] {
+    const rows = this.queryAll<{
+      id: string;
+      date_key: string;
+      from_ms: number;
+      to_ms: number;
+      total_gap_seconds: number;
+      segments_json: string;
+      created_at_ms: number;
+    }>('SELECT * FROM break_logs ORDER BY created_at_ms DESC LIMIT ?', [limit]);
 
-  updateSleepState(state: SleepLogState, persistNow = true): void {
-    const exec = () => {
-      this.db.run('UPDATE sleep_state SET is_sleeping = ?, sleep_started_at_ms = ? WHERE id = 1', [
-        state.isSleeping ? 1 : 0,
-        state.sleepStartedAtMs,
-      ]);
-    };
-    if (persistNow) this.runTransaction(exec);
-    else exec();
+    return rows.map((r) => ({
+      id: r.id,
+      dateKey: r.date_key,
+      fromMs: r.from_ms,
+      toMs: r.to_ms,
+      totalGapSeconds: r.total_gap_seconds,
+      segments: JSON.parse(r.segments_json) as BreakSegment[],
+      createdAtMs: r.created_at_ms,
+    }));
   }
 
   getHolidays(): HolidayEntry[] {
@@ -943,18 +791,13 @@ export class MissionDatabase {
     this.runTransaction(() => {
       this.db.run('DELETE FROM session_audit_log;');
       this.db.run('DELETE FROM study_sessions;');
-      this.db.run('DELETE FROM daily_category_usage;');
-      this.db.run('DELETE FROM time_bank_transactions;');
       this.db.run('DELETE FROM scratch_cards;');
       this.db.run('DELETE FROM earned_badges;');
       this.db.run('DELETE FROM holidays;');
+      this.db.run('DELETE FROM break_logs;');
       this.db.run(
         `UPDATE active_session SET status='IDLE', session_id=NULL, started_at_ms=NULL, paused_at_ms=NULL, total_paused_ms=0, last_heartbeat_ms=NULL, suspended_at_ms=NULL, recovery_reason='NONE', note='' WHERE id=1;`
       );
-      this.db.run(
-        `UPDATE active_non_study SET status='IDLE', category_key=NULL, category_label='', started_at_ms=NULL, note='' WHERE id=1;`
-      );
-      this.db.run(`UPDATE sleep_state SET is_sleeping=0, sleep_started_at_ms=NULL WHERE id=1;`);
       this.db.run('UPDATE settings SET json=?, updated_at_ms=? WHERE id=1;', [
         JSON.stringify(DEFAULT_SETTINGS),
         Date.now(),

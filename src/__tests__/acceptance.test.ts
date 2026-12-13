@@ -34,23 +34,20 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     const t0 = new Date(2026, 11, 13, 10, 0, 0).getTime();
     controller.clockIn('Polity Revision', t0);
 
-    // Protect against duplicate clock-in
     expect(() => controller.clockIn('Duplicate', t0 + 1000)).toThrow();
 
-    // Simulate 10 minutes passing while minimized/hidden
     const t10m = t0 + 10 * 60 * 1000;
     const active = controller.getActiveSession(t10m);
     expect(active.status).toBe('RUNNING');
     expect(active.elapsedMs).toBe(600000);
 
-    // Pause for 2 minutes, then resume and clock out 5 minutes later
     controller.pauseSession(t10m);
     const tResume = t10m + 2 * 60 * 1000;
     controller.resumeSession(tResume);
     const tOut = tResume + 5 * 60 * 1000;
     const res = controller.clockOut(tOut);
 
-    expect(res.session.durationMs).toBe(15 * 60 * 1000); // 10m + 5m, excluding 2m pause
+    expect(res.session.durationMs).toBe(15 * 60 * 1000);
     expect(res.session.totalPausedMs).toBe(2 * 60 * 1000);
   });
 
@@ -59,30 +56,28 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     controller.clockIn('Economy', t0);
     db.close();
 
-    // Reopen database as if app restarted after crash
     const db2 = new MissionDatabase(dbPath);
     await db2.init();
     const ctrl2 = new MissionController(db2);
-    const recovered = ctrl2.recoverOnStartup(t0 + 180000); // 3 min later
+    const recovered = ctrl2.recoverOnStartup(t0 + 180000);
 
     expect(recovered.status).toBe('RUNNING');
     expect(recovered.recoveryReason).toBe('CRASH_RECOVERY');
     expect(recovered.elapsedMs).toBe(180000);
 
-    // System sleep at +5 min should auto-pause and NOT count sleep duration
     const suspended = ctrl2.onSystemSuspend(t0 + 300000);
     expect(suspended.status).toBe('PAUSED');
     expect(suspended.recoveryReason).toBe('SYSTEM_SLEEP');
-    expect(ctrl2.getActiveSession(t0 + 3600000).elapsedMs).toBe(300000); // Still 5 min after 1h sleep
+    expect(ctrl2.getActiveSession(t0 + 3600000).elapsedMs).toBe(300000);
 
     db2.close();
   });
 
   it('TEST 4 & 5: Unlocks exactly 1 scratch card at 112h and a second card at 224h without auto-redeeming', () => {
     expect(DEFAULT_REWARDS.length).toBeGreaterThanOrEqual(40);
+    expect(DEFAULT_SETTINGS.dailyStudyTargetHours).toBe(13);
 
     const base = new Date(2026, 11, 13, 6, 0, 0).getTime();
-    // Complete 112 hours across 8 sessions of 14 hours each
     let totalCardsUnlocked = 0;
     for (let i = 0; i < 8; i++) {
       const start = base + i * 86400000;
@@ -98,17 +93,14 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     expect(cards1[0].scratchedAtMs).toBeNull();
     expect(cards1[0].redeemedAtMs).toBeNull();
 
-    // Cannot redeem before scratching
     expect(() => controller.redeemCard(cards1[0].id)).toThrow();
 
-    // Scratch & redeem card 1
     const scratched = controller.scratchCard(cards1[0].id, base + 9 * 86400000);
     expect(scratched?.scratchedAtMs).not.toBeNull();
     expect(scratched?.redeemedAtMs).toBeNull();
     const redeemed = controller.redeemCard(cards1[0].id, base + 9 * 86400000 + 5000);
     expect(redeemed?.redeemedAtMs).not.toBeNull();
 
-    // Complete another 112 hours (total 224h)
     for (let i = 8; i < 16; i++) {
       const start = base + i * 86400000;
       controller.clockIn(`Block ${i + 1}`, start);
@@ -120,32 +112,26 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     expect(cards2.map((c) => c.milestoneNumber).sort()).toEqual([1, 2]);
   });
 
-  it('TEST 6 & 7: Flexible Time Bank credits unused non-study hours and transfers to study with full audit', () => {
-    const now = new Date(2026, 11, 13, 8, 0, 0).getTime();
+  it('Re-Clock-In Break Detection: detects even 15s gaps and saves divided break segments', () => {
+    const t0 = new Date(2026, 11, 13, 10, 0, 0).getTime();
+    controller.clockIn('Session 1', t0);
+    controller.clockOut(t0 + 3600000); // 11:00 AM
 
-    // Default sleep is 7h (420m). Log 5h (300m) -> 2h (120m) credited
-    const creditRes = controller.logAndCreditNonStudyUnused('sleep', 300, 'Woke early', now);
-    expect(creditRes.creditedMinutes).toBe(120);
-    expect(creditRes.newBalanceMinutes).toBe(120);
-    expect(creditRes.healthWarning).toBeTruthy();
+    // Re-clock in just 15 seconds later
+    const reClockIn = t0 + 3600000 + 15000;
+    controller.clockIn('Session 2', reClockIn);
+    const snapShort = controller.getDashboardSnapshot(reClockIn + 5000);
+    expect(snapShort.recentGap).not.toBeNull();
+    expect(snapShort.recentGap?.gapSeconds).toBe(15);
 
-    // Re-logging 5h should not double-credit imaginary hours
-    const creditAgain = controller.logAndCreditNonStudyUnused('sleep', 300, '', now + 1000);
-    expect(creditAgain.creditedMinutes).toBe(0);
-    expect(creditAgain.newBalanceMinutes).toBe(120);
-
-    // Cannot transfer more than available balance
-    expect(() => controller.transferTimeBankToStudy(180, 'Too much', now + 2000)).toThrow();
-
-    // Transfer 120m to study allocation
-    const tx = controller.transferTimeBankToStudy(120, 'Extra Ethics block', now + 3000);
-    expect(tx.balanceAfterMinutes).toBe(0);
-
-    const snap = controller.getDashboardSnapshot(now + 4000);
-    expect(snap.timeBank.timeBankBalanceMinutes).toBe(0);
-    expect(snap.timeBank.additionalStudyFromBankMinutes).toBe(120);
-    expect(snap.timeBank.totalAdditionalStudyObtainedMinutes).toBe(120);
-    expect(controller.getTimeBankTransactions()).toHaveLength(2);
+    // Save divided 1-hour break (15m Meals + 30m Refreshment + 15m Sleep/Nap)
+    const saved = controller.saveBreakLog(t0 + 3600000, t0 + 7200000, [
+      { tagKey: 'meals', tagLabel: 'Meals & Hydration', minutes: 15 },
+      { tagKey: 'refreshment', tagLabel: 'Brushing & Refreshment', minutes: 30 },
+      { tagKey: 'sleep', tagLabel: 'Sleep / Nap', minutes: 15 },
+    ]);
+    expect(saved.segments).toHaveLength(3);
+    expect(controller.getBreakLogs()).toHaveLength(1);
   });
 
   it('TEST 8: Completing 7 consecutive qualifying days unlocks First Discipline Badge', () => {
@@ -155,7 +141,6 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     for (let day = 0; day < 7; day++) {
       const start = base + day * 86400000;
       controller.clockIn(`Day ${day + 1}`, start);
-      // 3 hours per day >= 2h default threshold
       const out = controller.clockOut(start + 3 * 3600000);
       unlockedNames.push(...out.newlyEarnedBadges.map((b) => b.name));
     }
@@ -170,7 +155,6 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     controller.clockIn('History', t0);
     const out = controller.clockOut(t0 + 2 * 3600000);
 
-    // Manual correction must create audit log entry
     controller.correctSession(
       out.session.id,
       t0,
@@ -189,7 +173,6 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     expect(snap.totalFocusedMs).toBe(2.5 * 3600000);
     expect(ctrlReopened.getAuditLog()).toHaveLength(1);
 
-    // TEST 10: Countdown accuracy to 2027-05-20T23:59:59 local time
     const checkNow = parseLocalDateTimeMs('2027-05-20T21:59:59');
     const countdown = computeExamCountdown(DEFAULT_SETTINGS, checkNow);
     expect(countdown.remainingHours).toBe(2);
@@ -199,37 +182,7 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     dbReopened.close();
   });
 
-  it('Break Timer & Shutdown-Safe Sleep Tracker accurately log non-study usage across restarts', async () => {
-    const t0 = new Date(2026, 11, 13, 12, 0, 0).getTime();
-
-    // 1. Non-study break timer for Meals (allocated 105m)
-    controller.startNonStudyBreak('meals', 'Lunch', t0);
-    const stopRes = controller.stopNonStudyBreak(t0 + 45 * 60000);
-    expect(stopRes.loggedMinutes).toBe(45);
-    expect(stopRes.totalActualMinutesToday).toBe(45);
-
-    // 2. Shutdown-safe sleep tracker: start sleep, close DB (simulating laptop shutdown), reopen next morning
-    const bedAt = new Date(2026, 11, 13, 23, 0, 0).getTime();
-    controller.startSleep(bedAt);
-    db.close();
-
-    const dbMorning = new MissionDatabase(dbPath);
-    await dbMorning.init();
-    const ctrlMorning = new MissionController(dbMorning);
-    expect(ctrlMorning.getSleepState().isSleeping).toBe(true);
-
-    // Wake up 6 hours later (allocated 7h -> 1h unused credited)
-    const wakeAt = bedAt + 6 * 3600000;
-    const wakeRes = ctrlMorning.wakeUpAndLogSleep(true, wakeAt);
-    expect(wakeRes.sleptMinutes).toBe(360);
-    expect(wakeRes.creditResult.creditedMinutes).toBe(60);
-    expect(ctrlMorning.getSleepState().isSleeping).toBe(false);
-
-    dbMorning.close();
-  });
-
   it('Holiday / Leave maintains study streak even when no sessions are clocked in', () => {
-    // Day 1 & Day 2: study 3h each -> streak = 2
     const day1 = new Date(2026, 11, 13, 9, 0, 0).getTime();
     controller.clockIn('Day 1', day1);
     controller.clockOut(day1 + 3 * 3600000);
@@ -238,10 +191,8 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     controller.clockIn('Day 2', day2);
     controller.clockOut(day2 + 3 * 3600000);
 
-    // Day 3 (2026-12-15): Apply for Holiday — no study clocked in
     controller.applyHolidayRange('2026-12-15', '2026-12-15', 'Family Event', day2);
 
-    // Day 4 (2026-12-16): Study 3h -> streak should be 3 (maintained across Day 3 holiday)
     const day4 = new Date(2026, 11, 16, 9, 0, 0).getTime();
     controller.clockIn('Day 4', day4);
     controller.clockOut(day4 + 3 * 3600000);
@@ -250,7 +201,6 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     expect(snap.streak.currentStreak).toBe(3);
     expect(snap.streak.longestStreak).toBe(3);
 
-    // Also verify if today itself is a holiday (Day 5: 2026-12-17), streak stays 3
     controller.applyHolidayRange('2026-12-17', '2026-12-17', 'Rest Day', day4);
     const snapHolidayToday = controller.getDashboardSnapshot(
       new Date(2026, 11, 17, 15, 0, 0).getTime()
