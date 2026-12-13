@@ -46,7 +46,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const [noteInput, setNoteInput] = useState(snapshot.activeSession.note || '');
   const [busy, setBusy] = useState(false);
-  const [dismissedGapFromMs, setDismissedGapFromMs] = useState<number | null>(null);
+  const [handledGapFromMs, setHandledGapFromMs] = useState<number | null>(() => {
+    try {
+      const saved = localStorage.getItem('mission_last_handled_gap_from_ms');
+      return saved ? Number(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [showGapModal, setShowGapModal] = useState(false);
   const [gapFeedback, setGapFeedback] = useState<string | null>(null);
 
   // Holiday modal state
@@ -78,6 +86,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const markGapHandled = (fromMs: number) => {
+    setHandledGapFromMs(fromMs);
+    try {
+      localStorage.setItem('mission_last_handled_gap_from_ms', String(fromMs));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClockInClick = async () => {
+    const gapToAsk =
+      snapshot.recentGap && snapshot.recentGap.fromMs !== handledGapFromMs
+        ? snapshot.recentGap
+        : null;
+    await handleAction(() => onClockIn(noteInput));
+    if (gapToAsk) {
+      setShowGapModal(true);
+    }
+  };
+
   const handleTagGap = async (categoryKey: NonStudyCategoryKey) => {
     if (!snapshot.recentGap) return;
     const cat = snapshot.timeBank.categories.find((c) => c.key === categoryKey);
@@ -88,11 +116,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       nextActual,
       `Auto-tagged ${snapshot.recentGap.gapMinutes}m study gap`
     );
-    setDismissedGapFromMs(snapshot.recentGap.fromMs);
+    markGapHandled(snapshot.recentGap.fromMs);
+    setShowGapModal(false);
     setGapFeedback(
       `Logged ${formatHoursMinutesFromMinutes(snapshot.recentGap.gapMinutes)} to ${cat?.label || categoryKey}.`
     );
     await onRefresh();
+  };
+
+  const handleSkipGap = () => {
+    if (snapshot.recentGap) {
+      markGapHandled(snapshot.recentGap.fromMs);
+    }
+    setShowGapModal(false);
   };
 
   const handleApplyHolidayModal = async (e: React.FormEvent) => {
@@ -113,7 +149,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const showGapBanner =
-    snapshot.recentGap && snapshot.recentGap.fromMs !== dismissedGapFromMs;
+    snapshot.recentGap && snapshot.recentGap.fromMs !== handledGapFromMs && !showGapModal;
 
   return (
     <div className="space-y-6">
@@ -169,7 +205,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
             ))}
             <button
-              onClick={() => setDismissedGapFromMs(snapshot.recentGap!.fromMs)}
+              onClick={handleSkipGap}
               className="px-2 py-1 text-[#8A94A6] hover:text-white text-[11px]"
             >
               Dismiss
@@ -311,7 +347,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {isIdle ? (
               <button
                 disabled={busy}
-                onClick={() => handleAction(() => onClockIn(noteInput))}
+                onClick={handleClockInClick}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#9D8DF1] hover:bg-[#8B7AE8] text-[#0B0D12] font-semibold text-sm transition-colors disabled:opacity-50"
               >
                 <Play className="w-4 h-4 fill-current" />
@@ -506,6 +542,64 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </button>
       </div>
+
+      {/* Welcome Back — Break Reason Modal on Clock In */}
+      {showGapModal && snapshot.recentGap && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#11141C] border border-[#2A3142] rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-wider text-[#9D8DF1]">
+                  Study Clock Started · Welcome Back
+                </div>
+                <h3 className="text-base font-semibold text-white mt-1">
+                  What were you doing while away?
+                </h3>
+                <p className="text-xs text-[#8A94A6] mt-1">
+                  You were clocked out for{' '}
+                  <span className="font-mono text-white font-semibold">
+                    {formatHoursMinutesFromMinutes(snapshot.recentGap.gapMinutes)}
+                  </span>{' '}
+                  ({formatLocalTime(snapshot.recentGap.fromMs)} –{' '}
+                  {formatLocalTime(snapshot.recentGap.toMs)}). Tag it to update your non-study
+                  log:
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSkipGap}
+                className="text-[#8A94A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {snapshot.timeBank.categories
+                .filter((c) => c.key !== 'sleep')
+                .map((cat) => (
+                  <button
+                    key={cat.key}
+                    onClick={() => handleTagGap(cat.key)}
+                    className="text-left px-3.5 py-2.5 rounded-xl bg-[#171B26] hover:bg-[#9D8DF1]/20 border border-[#2A3142] hover:border-[#9D8DF1]/45 text-xs font-medium text-white transition-colors"
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={handleSkipGap}
+                className="px-4 py-2 rounded-lg text-xs text-[#8A94A6] hover:text-white"
+              >
+                Skip / Not a Non-Study Break
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Quick Apply Holiday Modal */}
       {showHolidayModal && (

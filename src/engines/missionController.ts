@@ -741,7 +741,7 @@ export class MissionController {
           ? activeSession.startedAtMs
           : nowMs;
       const gapMin = Math.floor((gapEndMs - latestCompleted.endedAtMs) / 60000);
-      if (gapMin >= 10 && gapMin <= 240) {
+      if (gapMin >= 1 && gapMin <= 720) {
         recentGap = {
           gapMinutes: gapMin,
           fromMs: latestCompleted.endedAtMs,
