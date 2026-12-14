@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  BarChart3,
   CalendarOff,
   Coffee,
   Flame,
@@ -9,6 +10,7 @@ import {
   Pause,
   Play,
   Plus,
+  Quote,
   Square,
   Target,
   Trash2,
@@ -23,6 +25,7 @@ import {
   formatHoursMinutesFromMs,
   formatLocalTime,
 } from '../utils/format';
+import { getDailyQuote } from '../utils/quotes';
 
 interface DashboardViewProps {
   snapshot: DashboardSnapshot;
@@ -212,6 +215,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const todayFormatted = `${String(nowDt.getDate()).padStart(2, '0')}-${String(
     nowDt.getMonth() + 1
   ).padStart(2, '0')}-${nowDt.getFullYear()}`;
+  const dailyQuote = getDailyQuote(countdown.nowMs);
+
+  // Weekly 7-day consistency bars (including live today's minutes)
+  const weeklyBars = streak.recentDays.slice(-7).map((d, idx, arr) => {
+    const isTodayBar = idx === arr.length - 1;
+    const minutes = isTodayBar
+      ? Math.max(d.studyMinutes, Math.floor(snapshot.todayFocusedMs / 60000))
+      : d.studyMinutes;
+    const hours = Math.round((minutes / 60) * 10) / 10;
+    const [yy, mm, dd] = d.dateKey.split('-').map(Number);
+    const dayLabel = new Date(yy, (mm || 1) - 1, dd || 1).toLocaleDateString([], {
+      weekday: 'short',
+    });
+    return {
+      ...d,
+      minutes,
+      hours,
+      dayLabel,
+      qualifiesLive: minutes >= streak.dailyThresholdMinutes,
+    };
+  });
+  const maxBarHours = Math.max(
+    snapshot.settings.dailyStudyTargetHours || 13,
+    ...weeklyBars.map((b) => b.hours),
+    1
+  );
+  const liveWeeklyTotalHours =
+    Math.round(weeklyBars.reduce((sum, b) => sum + b.hours, 0) * 10) / 10;
 
   return (
     <div className="space-y-6">
@@ -293,6 +324,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Daily Motivation Quote */}
+      <section className="bg-[#10141E] border border-[#1F2738] rounded-2xl px-5 py-4 flex items-start gap-3">
+        <Quote className="w-4 h-4 text-[#FBBF24] shrink-0 mt-0.5" />
+        <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <p className="text-xs sm:text-sm text-[#E5E7EB] leading-relaxed">
+            &ldquo;{dailyQuote.text}&rdquo;
+          </p>
+          <span className="text-[11px] text-[#8A94A6] shrink-0 font-medium">
+            — {dailyQuote.author}
+          </span>
         </div>
       </section>
 
@@ -588,6 +632,80 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ))}
           </div>
         )}
+      </section>
+
+      {/* Weekly Consistency Bar Graph */}
+      <section className="bg-[#10141E] border border-[#1F2738] rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="w-4 h-4 text-[#FBBF24]" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8A94A6]">
+              Weekly Consistency · Last 7 Days
+            </h3>
+          </div>
+          <div className="flex items-center gap-4 text-xs">
+            <span className="text-[#8A94A6]">
+              Total:{' '}
+              <span className="font-mono font-semibold text-white">
+                {liveWeeklyTotalHours}h
+              </span>
+            </span>
+            <span className="text-[#8A94A6]">
+              Target:{' '}
+              <span className="font-mono text-[#FBBF24]">
+                {snapshot.settings.dailyStudyTargetHours || 13}h/day
+              </span>
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-7 gap-3 items-end h-36 pt-4 px-1">
+          {weeklyBars.map((bar) => {
+            const heightPct =
+              bar.hours > 0 ? Math.max(8, Math.min(100, (bar.hours / maxBarHours) * 100)) : 4;
+            const barColor = bar.qualifiesLive
+              ? 'bg-[#F59E0B]'
+              : bar.isHoliday
+                ? 'bg-[#34D399]'
+                : bar.hours > 0
+                  ? 'bg-[#6366F1]'
+                  : 'bg-[#1F2738]';
+
+            return (
+              <div
+                key={bar.dateKey}
+                title={`${bar.dateKey}: ${bar.hours}h${bar.isHoliday ? ' (Holiday)' : ''}`}
+                className="flex flex-col items-center justify-end h-full gap-1.5"
+              >
+                <span className="text-[11px] font-mono text-[#E5E7EB]">
+                  {bar.isHoliday && bar.hours === 0 ? 'HOL' : `${bar.hours}h`}
+                </span>
+                <div className="w-full max-w-[36px] flex-1 flex items-end">
+                  <div
+                    className={`w-full rounded-t-lg transition-all duration-300 ${barColor}`}
+                    style={{ height: `${heightPct}%` }}
+                  />
+                </div>
+                <div className="text-[11px] text-[#8A94A6] font-medium">{bar.dayLabel}</div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#8A94A6] pt-1 border-t border-[#1A2130]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#F59E0B]" />
+            Qualifying Day ({streak.dailyThresholdMinutes}m+)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#6366F1]" />
+            Below Threshold
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#34D399]" />
+            Planned Holiday
+          </span>
+        </div>
       </section>
 
       {/* Break Breakdown Modal on Re-Clock-In */}
