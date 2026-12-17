@@ -212,13 +212,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const liveDeltaMs =
     activeSession.status === 'RUNNING' ? Math.max(0, liveElapsedMs - activeSession.elapsedMs) : 0;
-  const liveTotalFocusedMs = snapshot.totalFocusedMs + liveDeltaMs;
   const liveTodayFocusedMs = snapshot.todayFocusedMs + liveDeltaMs;
-  const liveTargetRemainingHours = Math.max(
-    0,
-    countdown.targetStudyHours - liveTotalFocusedMs / 3600000
-  );
-  const extraHoursNeeded = liveTargetRemainingHours - countdown.plannedRemainingStudyHours;
+  const extraHoursNeeded =
+    snapshot.totalStudyHoursRemaining - countdown.plannedRemainingStudyHours;
   const isRecordBrokenLive =
     snapshot.personalRecord.previousBestDayMs > 0 &&
     liveTodayFocusedMs > snapshot.personalRecord.previousBestDayMs;
@@ -350,7 +346,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Target Remaining
               </div>
               <div className="text-lg font-semibold font-mono text-white mt-0.5">
-                {liveTargetRemainingHours.toFixed(1)}h
+                {snapshot.totalStudyHoursRemaining.toFixed(1)}h
               </div>
             </div>
             <div>
