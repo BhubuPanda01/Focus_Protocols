@@ -495,6 +495,27 @@ export class MissionController {
     const todayBreaks = this.db.getBreakLogs(200).filter((b) => b.dateKey === todayKey);
     const todayAwaySeconds = todayBreaks.reduce((sum, b) => sum + b.totalGapSeconds, 0);
 
+    // Personal Best Daily Record (across all past days before todayKey)
+    const pastDailyTotals = new Map<string, number>();
+    for (const s of sessions) {
+      if (s.dateKey < todayKey) {
+        pastDailyTotals.set(s.dateKey, (pastDailyTotals.get(s.dateKey) || 0) + s.durationMs);
+      }
+    }
+    let previousBestDayMs = 0;
+    let previousBestDateKey: string | null = null;
+    for (const [dKey, ms] of pastDailyTotals.entries()) {
+      if (ms > previousBestDayMs) {
+        previousBestDayMs = ms;
+        previousBestDateKey = dKey;
+      }
+    }
+    const personalRecord = {
+      previousBestDayMs,
+      previousBestDateKey,
+      isRecordBrokenToday: previousBestDayMs > 0 && todayFocusedMs > previousBestDayMs,
+    };
+
     return {
       settings,
       countdown,
@@ -503,6 +524,7 @@ export class MissionController {
       recentGap,
       todayBreaks,
       todayAwaySeconds,
+      personalRecord,
       totalFocusedMs,
       todayFocusedMs,
       totalCompletedSessions: sessions.length,

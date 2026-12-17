@@ -14,6 +14,7 @@ import {
   Square,
   Target,
   Trash2,
+  Trophy,
   X,
 } from 'lucide-react';
 import { BREAK_TAG_OPTIONS } from '../engines/countdown';
@@ -209,8 +210,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const liveDeltaMs =
+    activeSession.status === 'RUNNING' ? Math.max(0, liveElapsedMs - activeSession.elapsedMs) : 0;
+  const liveTotalFocusedMs = snapshot.totalFocusedMs + liveDeltaMs;
+  const liveTodayFocusedMs = snapshot.todayFocusedMs + liveDeltaMs;
+  const liveTargetRemainingHours = Math.max(
+    0,
+    countdown.targetStudyHours - liveTotalFocusedMs / 3600000
+  );
+  const extraHoursNeeded = liveTargetRemainingHours - countdown.plannedRemainingStudyHours;
+  const isRecordBrokenLive =
+    snapshot.personalRecord.previousBestDayMs > 0 &&
+    liveTodayFocusedMs > snapshot.personalRecord.previousBestDayMs;
+
   const dailyTargetMs = Math.max(1, snapshot.settings.dailyStudyTargetHours || 13) * 3600000;
-  const dailyProgressPct = Math.min(100, (snapshot.todayFocusedMs / dailyTargetMs) * 100);
+  const dailyProgressPct = Math.min(100, (liveTodayFocusedMs / dailyTargetMs) * 100);
   const nowDt = new Date(countdown.nowMs);
   const todayFormatted = `${String(nowDt.getDate()).padStart(2, '0')}-${String(
     nowDt.getMonth() + 1
@@ -258,6 +272,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
+      {/* Personal Best Daily Record Broken Banner */}
+      {isRecordBrokenLive && (
+        <div className="flex items-center justify-between gap-4 bg-[#F59E0B]/15 border border-[#F59E0B]/40 rounded-xl px-4 py-3 text-sm">
+          <div className="flex items-center gap-3 text-[#FBBF24]">
+            <Trophy className="w-5 h-5 shrink-0" />
+            <span>
+              <strong className="text-white">You broke your daily record!</strong> Today&apos;s
+              study:{' '}
+              <span className="font-mono font-semibold text-white">
+                {formatHoursMinutesFromMs(liveTodayFocusedMs)}
+              </span>{' '}
+              (previous best:{' '}
+              <span className="font-mono">
+                {formatHoursMinutesFromMs(snapshot.personalRecord.previousBestDayMs)}
+              </span>
+              {snapshot.personalRecord.previousBestDateKey
+                ? ` on ${snapshot.personalRecord.previousBestDateKey}`
+                : ''}
+              ).
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Crash / System Sleep Recovery Banner */}
       {activeSession.recoveryReason !== 'NONE' && (
         <div className="flex items-center justify-between gap-4 bg-[#FBBF24]/10 border border-[#FBBF24]/30 rounded-xl px-4 py-3 text-sm">
@@ -298,7 +336,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-6 lg:text-right border-t lg:border-t-0 pt-4 lg:pt-0 border-[#1A2130]">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-5 lg:text-right border-t lg:border-t-0 pt-4 lg:pt-0 border-[#1A2130]">
             <div>
               <div className="text-[11px] uppercase tracking-wider text-[#8A94A6]">
                 Available Study
@@ -312,8 +350,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Target Remaining
               </div>
               <div className="text-lg font-semibold font-mono text-white mt-0.5">
-                {snapshot.totalStudyHoursRemaining.toFixed(1)}h
+                {liveTargetRemainingHours.toFixed(1)}h
               </div>
+            </div>
+            <div>
+              <div className="text-[11px] uppercase tracking-wider text-[#8A94A6]">
+                Extra Needed
+              </div>
+              {extraHoursNeeded > 0 ? (
+                <div className="text-lg font-semibold font-mono text-[#F87171] mt-0.5">
+                  +{extraHoursNeeded.toFixed(1)}h
+                </div>
+              ) : (
+                <div className="text-lg font-semibold font-mono text-[#34D399] mt-0.5">
+                  0.0h ({Math.abs(extraHoursNeeded).toFixed(1)}h ahead)
+                </div>
+              )}
             </div>
             <div>
               <div className="text-[11px] uppercase tracking-wider text-[#8A94A6]">

@@ -208,4 +208,27 @@ describe('Mission 23 May 2027 — Acceptance Tests', () => {
     expect(snapHolidayToday.streak.todayIsHoliday).toBe(true);
     expect(snapHolidayToday.streak.currentStreak).toBe(3);
   });
+
+  it('Personal Best Daily Record: triggers record broken when today exceeds past maximum', () => {
+    const day1 = new Date(2026, 11, 13, 9, 0, 0).getTime();
+    controller.clockIn('Day 1', day1);
+    controller.clockOut(day1 + 5 * 3600000); // 5h
+
+    const day2 = new Date(2026, 11, 14, 9, 0, 0).getTime();
+    controller.clockIn('Day 2', day2);
+    controller.clockOut(day2 + 6 * 3600000); // 6h (previous best)
+
+    const day3 = new Date(2026, 11, 15, 9, 0, 0).getTime();
+    controller.clockIn('Day 3', day3);
+
+    // At 4h on Day 3 -> not broken yet
+    const snapBefore = controller.getDashboardSnapshot(day3 + 4 * 3600000);
+    expect(snapBefore.personalRecord.previousBestDayMs).toBe(6 * 3600000);
+    expect(snapBefore.personalRecord.previousBestDateKey).toBe('2026-12-14');
+    expect(snapBefore.personalRecord.isRecordBrokenToday).toBe(false);
+
+    // At 7h on Day 3 -> record broken!
+    const snapAfter = controller.getDashboardSnapshot(day3 + 7 * 3600000);
+    expect(snapAfter.personalRecord.isRecordBrokenToday).toBe(true);
+  });
 });

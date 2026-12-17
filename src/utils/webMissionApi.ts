@@ -229,6 +229,26 @@ export function createWebMissionApi(): MissionAPI {
     const todayBreaks = (store.breakLogs || []).filter((b) => b.dateKey === todayKey);
     const todayAwaySeconds = todayBreaks.reduce((sum, b) => sum + b.totalGapSeconds, 0);
 
+    const pastDailyTotals = new Map<string, number>();
+    for (const s of store.sessions) {
+      if (s.dateKey < todayKey) {
+        pastDailyTotals.set(s.dateKey, (pastDailyTotals.get(s.dateKey) || 0) + s.durationMs);
+      }
+    }
+    let previousBestDayMs = 0;
+    let previousBestDateKey: string | null = null;
+    for (const [dKey, ms] of pastDailyTotals.entries()) {
+      if (ms > previousBestDayMs) {
+        previousBestDayMs = ms;
+        previousBestDateKey = dKey;
+      }
+    }
+    const personalRecord = {
+      previousBestDayMs,
+      previousBestDateKey,
+      isRecordBrokenToday: previousBestDayMs > 0 && todayFocusedMs > previousBestDayMs,
+    };
+
     return {
       settings: store.settings,
       countdown,
@@ -237,6 +257,7 @@ export function createWebMissionApi(): MissionAPI {
       recentGap,
       todayBreaks,
       todayAwaySeconds,
+      personalRecord,
       totalFocusedMs,
       todayFocusedMs,
       totalCompletedSessions: store.sessions.length,

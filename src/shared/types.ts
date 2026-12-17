@@ -187,6 +187,12 @@ export interface StudyGapSuggestion {
   toMs: number;
 }
 
+export interface PersonalRecordStats {
+  previousBestDayMs: number;
+  previousBestDateKey: string | null;
+  isRecordBrokenToday: boolean;
+}
+
 export interface DashboardSnapshot {
   settings: AppSettings;
   countdown: ExamCountdownStats;
@@ -195,6 +201,7 @@ export interface DashboardSnapshot {
   recentGap: StudyGapSuggestion | null;
   todayBreaks: BreakLogEntry[];
   todayAwaySeconds: number;
+  personalRecord: PersonalRecordStats;
   totalFocusedMs: number;
   todayFocusedMs: number;
   totalCompletedSessions: number;
